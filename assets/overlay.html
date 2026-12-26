@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file: 'unsafe-inline'; style-src 'unsafe-inline'; img-src file:">
+<title>Ninji tracker overlay</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: transparent; }
+#panel {
+  width: var(--width, 300px); height: var(--height, 170px); overflow: hidden;
+  font-family: var(--font, "Segoe UI"), system-ui, sans-serif;
+  background: var(--background, #0a192fe6); position: relative; border-radius: var(--radius, 0);
+}
+#panel::after { content: ''; position: absolute; inset: auto 0 0; height: 4px; background: var(--accent, #64ffda); }
+dl { display: grid; grid-template-columns: repeat(var(--columns, 2), max-content); justify-content: space-between; align-content: center; row-gap: var(--row-gap, 10px); overflow: hidden; height: calc(100% - 4px); margin: 0; padding: 0 var(--margin, 16px); text-align: center; }
+dl.above { align-content: start; height: var(--text-height, 100%); padding-top: var(--text-top, 12px); }
+dl.single { justify-content: center; }
+.first { grid-column-start: 1; }
+dt { line-height: 1; font-size: var(--label-size, 15px); font-weight: var(--label-weight, 600); font-style: var(--label-slant, normal); text-decoration: var(--label-line, none); text-underline-offset: 0.15em; text-transform: var(--label-case, none); color: var(--label, #8892b0); white-space: nowrap; }
+dd { margin: 0; font-size: var(--number-size, 34px); font-weight: var(--number-weight, 800); font-style: var(--number-slant, normal); text-decoration: var(--number-line, none); text-decoration-thickness: 0.06em; text-underline-offset: 0.1em; line-height: 1; color: var(--number, #e6f1ff); font-variant-numeric: tabular-nums; transform-origin: center bottom; }
+dd.gold { color: #ffd24a; }
+#caption { display: flex; justify-content: space-between; align-items: center; padding: 0 var(--margin, 16px); font-size: var(--label-size, 15px); font-weight: 600; color: var(--number, #e6f1ff); white-space: nowrap; font-variant-numeric: tabular-nums; }
+canvas { display: block; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="panel">
+<dl id="numbers">
+<div><dt>Part 1 PB</dt><dd id="part-one">--</dd></div>
+<div><dt>Part 2 PB</dt><dd id="part-two">--</dd></div>
+<div><dt>SOB PB</dt><dd id="sum-of-best">--</dd></div>
+<div><dt>Full Run PB</dt><dd id="full-run">--</dd></div>
+<div><dt>Attempts</dt><dd id="attempts">0</dd></div>
+<div><dt>Death + Resets</dt><dd id="failed">0</dd></div>
+<div><dt>Finishes</dt><dd id="finished">0</dd></div>
+<div><dt>Time Played</dt><dd id="played">0:00</dd></div>
+</dl>
+<canvas id="map" hidden></canvas>
+<div id="caption" hidden><span id="where"></span><span id="gap"></span></div>
+<canvas id="chart" hidden></canvas>
+</div>
+<script>
+const AHEAD = '#4ade80';
+const BEHIND = '#ff5c6c';
+const SCREEN = 256;
+const DELAY = 110;
+const BESTS = ['part-one', 'part-two', 'sum-of-best', 'full-run'];
+const byId = (id) => document.getElementById(id);
+const state = { look: null, level: null, wanted: 0, spot: null, ends: [], line: [], icons: [null, null], trail: [], pictures: [], scale: 0, starts: [], length: 0, stale: true, drawn: '' };
+const applied = {};
+
+function unchanged(name, chosen) {
+  const text = JSON.stringify(chosen);
+  const same = applied[name] === text;
+  applied[name] = text;
+  return same;
+}
+
+const duration = (seconds) => {
+  const pad = (value) => String(value).padStart(2, '0');
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}:${pad(seconds % 60)}` : `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(seconds % 60)}`;
+};
+
+function put(name, next) {
+  if (byId(name).textContent === next) return;
+  byId(name).textContent = next;
+  byId(name).animate([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 300, easing: 'ease-out' });
+}
+
+function show(counts) {
+  byId('played').textContent = duration(Number(counts.played));
+  for (const name of ['attempts', 'failed', 'finished']) put(name, String(Number(counts[name])));
+}
+
+function bests(times, golden = []) {
+  BESTS.forEach((name, index) => byId(name).classList.toggle('gold', golden[index] === true));
+  BESTS.forEach((name, index) => put(name, times[index] === null ? '--' : (times[index] / 100).toFixed(2)));
+}
+
+const style = (name, [bold, italic, underline], weight) => ({
+  [`${name}-weight`]: bold ? weight : '400', [`${name}-slant`]: italic ? 'italic' : 'normal', [`${name}-line`]: underline ? 'underline' : 'none',
+});
+
+function look(chosen) {
+  if (unchanged('look', chosen)) return;
+  const values = {
+    width: `${chosen.width}px`, height: `${chosen.height}px`, font: `"${chosen.font}"`,
+    radius: `${chosen.radius}px`, 'label-size': `${chosen.labelSize}px`, 'number-size': `${chosen.numberSize}px`,
+    label: chosen.label, number: chosen.number, accent: chosen.accent, background: chosen.background,
+    margin: `${chosen.margin}px`, 'text-top': `${chosen.textTop}px`, 'text-height': `${chosen.textHeight}px`,
+    'row-gap': `${chosen.rowGap}px`, columns: chosen.columns, 'label-case': chosen.labelCase,...style('label', chosen.labelStyle, '600'), ...style('number', chosen.numberStyle, '800'),
+  };
+  for (const [name, value] of Object.entries(values)) byId('panel').style.setProperty(`--${name}`, value);
+  for (const name of ['attempts', 'failed', 'finished', 'played']) {
+    byId(name).parentElement.hidden = !chosen.shown.includes(name);
+    byId(name).parentElement.classList.toggle('first', name === chosen.shown[0]);
+  }
+  BESTS.forEach((name, index) => { byId(name).parentElement.hidden = !chosen.bests[index]; });
+  state.look = chosen;
+  arrange();
+}
+
+function arrange() {
+  const { look: chosen, level: known } = state;
+  if (!chosen) return;
+  const { room } = chosen;
+  const drawn = Boolean(known) && chosen.runFits;
+  const tallest = Math.max(1, ...(known?.sections ?? []).map((section) => section.height));
+  state.scale = chosen.map ? Math.min(chosen.widestScale, chosen.tallestMap / tallest) : 0;
+  const map = Math.floor(tallest * state.scale);
+  byId('numbers').hidden = !chosen.shown.length && !chosen.bests.includes(true);
+  byId('numbers').classList.toggle('above', drawn);
+  byId('numbers').classList.toggle('single', chosen.columns === 1);
+  byId('caption').hidden = !drawn;
+  byId('caption').style.height = `${chosen.captionHeight}px`;
+  for (const [id, height, wanted] of [['map', map, chosen.map], ['chart', room - map, chosen.chart]]) {
+    const canvas = byId(id);
+    canvas.hidden = !drawn || !wanted;
+    if (canvas.width !== chosen.width) canvas.width = chosen.width;
+    if (canvas.height !== Math.max(height, 1)) canvas.height = Math.max(height, 1);
+  }
+  state.stale = true;
+}
+
+function level(known) {
+  state.level = known;
+  state.starts = [];
+  state.length = 0;
+  for (const { width } of known.sections) {
+    state.starts.push(state.length);
+    state.length += width;
+  }
+  state.pictures = known.sections.map((_, index) => {
+    const picture = new Image();
+    picture.onload = () => { state.stale = true; };
+    picture.src = `level-${index + 1}.bmp?${known.key}-${Date.now()}`;
+    return picture;
+  });
+  arrange();
+}
+
+function icons(chosen) {
+  if (unchanged('icons', chosen)) return;
+  state.stale = true;
+  state.icons = [chosen.you, chosen.comparison].map((pixels) => {
+    if (!pixels) return null;
+    const size = Math.sqrt(pixels.length / 8);
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const image = new ImageData(size, size);
+    for (let index = 0; index < image.data.length; index += 1) image.data[index] = parseInt(pixels.slice(index * 2, index * 2 + 2), 16);
+    canvas.getContext('2d').putImageData(image, 0, 0);
+    return canvas;
+  });
+}
+
+function at(progress) {
+  state.wanted = progress.level;
+  if (!unchanged('ends', progress.ends)) {
+    state.ends = progress.ends;
+    state.stale = true;
+  }
+  const { spot } = progress;
+  const last = state.trail.at(-1);
+  if (spot && (!last || last.time !== spot.time || last.section !== spot.section)) {
+    if (last && spot.time < last.time) {
+      state.trail = [];
+      state.line = [];
+      state.stale = true;
+    }
+    state.trail.push({ ...spot, seen: performance.now() });
+    if (state.trail.length > 12) state.trail.shift();
+    if (spot.gap !== null) {
+      state.line.push([spot.section, spot.x, spot.gap]);
+      state.stale = true;
+    }
+  }
+  state.spot = spot;
+}
+
+function current(now) {
+  const { trail } = state;
+  const moment = now - DELAY;
+  const next = trail.findIndex((spot) => spot.seen > moment);
+  if (next <= 0) return next === 0 ? trail[0] : trail.at(-1);
+  const [from, to] = [trail[next - 1], trail[next]];
+  if (from.section !== to.section) return to;
+  const share = (moment - from.seen) / (to.seen - from.seen);
+  const between = (name) => from[name] + (to[name] - from[name]) * share;
+  return { ...to, x: between('x'), y: between('y'), time: between('time') };
+}
+
+function best(section, time) {
+  const { path } = section;
+  let [low, high] = [0, path.length - 1];
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (path[middle][0] <= time) low = middle;
+    else high = middle - 1;
+  }
+  return path[low];
+}
+
+function mark(context, icon, x, y, size, ring) {
+  if (icon) {
+    if (ring) {
+      context.beginPath();
+      context.arc(x, y, size * 0.66, 0, 7);
+      context.lineWidth = 3;
+      context.strokeStyle = ring;
+      context.stroke();
+    }
+    context.imageSmoothingEnabled = true;
+    context.drawImage(icon, x - size / 2, y - size / 2, size, size);
+    return;
+  }
+  context.beginPath();
+  context.arc(x, y, size * 0.3, 0, 7);
+  context.fillStyle = ring ?? '#e6f1ff';
+  context.fill();
+  context.lineWidth = 2;
+  context.strokeStyle = '#0a192f';
+  context.stroke();
+}
+
+function rivalAt(time) {
+  const { sections } = state.level;
+  const index = Math.max(0, sections.findLastIndex(({ path }) => path.length && path[0][0] <= time));
+  if (!sections[index]?.path.length) return null;
+  const [, x, y] = best(sections[index], time);
+  return { section: index, x, y };
+}
+
+function drawMap(spot) {
+  const canvas = byId('map');
+  const context = canvas.getContext('2d');
+  const { sections } = state.level;
+  const { scale, starts } = state;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  if (!sections.length || (spot && spot.section >= sections.length)) return;
+  const center = (starts[spot?.section ?? 0] + (spot?.x ?? sections[0].path[0]?.[1] ?? 0)) * scale;
+  const left = Math.max(0, Math.min(center - canvas.width * 0.4, state.length * scale - canvas.width));
+  const place = (section, x) => (starts[section] + x) * scale - left;
+  context.imageSmoothingEnabled = scale < 1;
+  const label = Math.max(10, Math.min(16, canvas.height * 0.14));
+  context.font = `700 ${label}px "${state.look.font}", sans-serif`;
+  context.textBaseline = 'top';
+  sections.forEach((section, index) => {
+    const picture = state.pictures[index];
+    if (!picture?.complete || !picture.naturalWidth) return;
+    context.drawImage(picture, place(index, 0), 0, section.width * scale, section.height * scale);
+    for (let screen = 0; screen * SCREEN + SCREEN / 4 < section.width; screen += 1) {
+      const x = Math.round(place(index, screen * SCREEN));
+      if (screen || index) {
+        context.fillStyle = screen ? 'rgb(230 241 255 / 45%)' : '#e6f1ff';
+        context.fillRect(screen ? x : x - 1, 0, screen ? 1 : 3, canvas.height);
+      }
+      context.lineWidth = 3;
+      context.strokeStyle = 'rgb(10 25 47 / 85%)';
+      context.strokeText(String(screen + 1), x + 6, 3);
+      context.fillStyle = '#e6f1ff';
+      context.fillText(String(screen + 1), x + 6, 3);
+    }
+  });
+  const size = state.look.iconSize;
+  for (const [where, x, y] of state.ends) {
+    if (where >= sections.length) continue;
+    const [across, down, arm] = [place(where, x), y * scale, Math.min(size * 0.2, 7)];
+    for (const [width, color] of [[5, '#0a192f'], [2.5, '#e6f1ff']]) {
+      context.beginPath();
+      context.moveTo(across - arm, down - arm);
+      context.lineTo(across + arm, down + arm);
+      context.moveTo(across + arm, down - arm);
+      context.lineTo(across - arm, down + arm);
+      context.lineWidth = width;
+      context.strokeStyle = color;
+      context.stroke();
+    }
+  }
+  const rival = rivalAt(spot?.time ?? 0);
+  if (rival) mark(context, state.icons[1], place(rival.section, rival.x), rival.y * scale, size, null);
+  const here = spot ?? rival;
+  if (here) mark(context, state.icons[0], place(here.section, here.x), here.y * scale, size, (spot?.gap ?? 0) > 0 ? BEHIND : AHEAD);
+}
+
+function drawChart() {
+  const canvas = byId('chart');
+  const context = canvas.getContext('2d');
+  const { sections } = state.level;
+  const { starts, length } = state;
+  const { width, height } = canvas;
+  context.clearRect(0, 0, width, height);
+  const across = (section, x) => ((starts[section] + x) / length) * width;
+  const most = Math.max(50, ...state.line.map(([, , gap]) => Math.abs(gap)));
+  const middle = height / 2;
+  const down = (gap) => middle + (gap / most) * (middle - 6);
+  context.fillStyle = 'rgb(136 146 176 / 25%)';
+  for (let index = 0; index < sections.length; index += 1) {
+    for (let x = SCREEN; x < sections[index].width; x += SCREEN) context.fillRect(Math.round(across(index, x)), 0, 1, height);
+    if (index) context.fillRect(Math.round(across(index, 0)) - 1, 0, 3, height);
+  }
+  context.setLineDash([5, 4]);
+  context.lineWidth = 1.5;
+  context.strokeStyle = '#8892b0';
+  context.beginPath();
+  context.moveTo(0, middle);
+  context.lineTo(width, middle);
+  context.stroke();
+  context.setLineDash([]);
+  context.lineWidth = 2.5;
+  context.lineCap = 'round';
+  for (let index = 1; index < state.line.length; index += 1) {
+    const [[fromSection, fromX, fromGap], [toSection, toX, toGap]] = [state.line[index - 1], state.line[index]];
+    context.beginPath();
+    context.moveTo(across(fromSection, fromX), down(fromGap));
+    context.lineTo(across(toSection, toX), down(toGap));
+    context.strokeStyle = toGap > 0 ? BEHIND : AHEAD;
+    context.stroke();
+  }
+}
+
+function caption(spot) {
+  const where = spot ? `Section ${spot.section + 1}, Screen ${Math.floor(spot.x / SCREEN) + 1}` : '';
+  if (byId('where').textContent !== where) byId('where').textContent = where;
+  const gap = spot?.gap ?? null;
+  const text = gap === null ? '' : `${gap > 0 ? '+' : gap < 0 ? '-' : ''}${(Math.abs(gap) / 100).toFixed(2)}`;
+  if (byId('gap').textContent !== text) byId('gap').textContent = text;
+  byId('gap').style.color = gap > 0 ? BEHIND : AHEAD;
+}
+
+function draw(now) {
+  if (state.level && !byId('caption').hidden) {
+    const spot = state.spot ? current(now) : null;
+    const next = spot ? [spot.section, spot.x, spot.y, spot.time, spot.gap].join() : '';
+    if (state.stale || next !== state.drawn) {
+      if (!byId('map').hidden) drawMap(spot);
+      caption(spot);
+    }
+    if (state.stale && !byId('chart').hidden) drawChart();
+    state.stale = false;
+    state.drawn = next;
+  }
+  requestAnimationFrame(draw);
+}
+
+function load(name) {
+  return new Promise((done) => {
+    const script = document.createElement('script');
+    script.src = `${name}?${Date.now()}`;
+    script.onload = script.onerror = () => {
+      script.remove();
+      done();
+    };
+    document.head.append(script);
+  });
+}
+
+async function refresh() {
+  await Promise.all([load('counts.js'), load('bests.js'), load('look.js')]);
+  setTimeout(refresh, 250);
+}
+
+async function refreshIcons() {
+  await load('icons.js');
+  setTimeout(refreshIcons, 2000);
+}
+
+async function follow() {
+  await load('progress.js');
+  if (state.wanted === 0 && state.level) {
+    state.level = null;
+    arrange();
+  }
+  if (state.wanted !== 0 && state.level?.key !== state.wanted) await load('level.js');
+  setTimeout(follow, state.level ? 60 : 500);
+}
+
+refresh();
+refreshIcons();
+follow();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

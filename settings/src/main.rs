@@ -1,0 +1,474 @@
+#![windows_subsystem = "windows"]
+
+mod area;
+mod compare;
+mod history;
+mod live;
+mod map;
+mod overlay;
+mod runs;
+mod setup;
+mod store;
+mod theme;
+mod tracker;
+
+use std::error::Error;
+use std::fs::{self, File, TryLockError};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use area::Picker;
+use compare::{KnownLevel, Study};
+use eframe::egui::{self, Frame, RichText, TextureHandle, Ui};
+use history::Filter;
+use ninji_tracker::attempts::Outcome;
+use ninji_tracker::bests::{self, Bests, Records};
+use ninji_tracker::config::{Config, find_ffmpeg};
+use ninji_tracker::control::{Command, Ended, Message, Report, Status};
+use ninji_tracker::icons::Icon;
+use ninji_tracker::overlay::{SESSION, write_bests, write_icons, write_look};
+use ninji_tracker::progress::Spot;
+use ninji_tracker::recording::cameras;
+use ninji_tracker::tally::Tally;
+use ninji_tracker::timer::clock;
+use store::{Attempt, Store};
+use theme::{INK, QUIET, SIDEBAR, SURFACE, display, page_link, title};
+use tracker::Tracker;
+
+const RETRY: Duration = Duration::from_secs(3);
+const CAMERAS_AGE: Duration = Duration::from_secs(5);
+const UNSAVED: &str = "Your settings could not be saved";
+const READING_WIDTH: f32 = 860.0;
+const PREVIEW_SHARE: f32 = 0.54;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Live,
+    Attempts,
+    Overlay,
+    Compare,
+    Settings,
+}
+
+const PAGES: [(Page, &str); 5] = [
+    (Page::Live, "Live"),
+    (Page::Attempts, "Attempts"),
+    (Page::Overlay, "Overlay"),
+    (Page::Compare, "Compare"),
+    (Page::Settings, "Settings"),
+];
+
+struct Window {
+    page: Page,
+    program: PathBuf,
+    folder: PathBuf,
+    config: Config,
+    saved: Option<Config>,
+    can_save: bool,
+    font: String,
+    font_previewed: bool,
+    ffmpeg: Option<PathBuf>,
+    tracker: Option<Tracker>,
+    unsent: Vec<Command>,
+    next_start: Instant,
+    report: Option<Report>,
+    store: Option<Store>,
+    attempts: Vec<Attempt>,
+    tracked_bests: Bests,
+    shared_bests: Option<(Bests, [bool; 4])>,
+    records: Records,
+    typed_bests: [String; 4],
+    filter: Filter,
+    removed: Option<Attempt>,
+    removing: Option<Attempt>,
+    study: Option<Study>,
+    level: Option<KnownLevel>,
+    runs: Vec<(i64, u32)>,
+    compared: Option<Option<i64>>,
+    spot: Option<Spot>,
+    spot_is_shown: Arc<AtomicBool>,
+    line: Vec<(usize, i32, i32)>,
+    icons: Vec<(Icon, Option<TextureHandle>)>,
+    cameras: Vec<String>,
+    camera_list: Option<Receiver<Vec<String>>>,
+    cameras_asked: Option<Instant>,
+    picker: Option<Picker>,
+    problem: Option<String>,
+    confirming: bool,
+    copied_at: Option<Instant>,
+}
+
+impl Window {
+    fn new(home: &Path, context: &egui::Context) -> Self {
+        let folder = home.join("overlay");
+        let loaded = Config::load(&folder.join("settings.txt"));
+        let config = loaded.as_ref().cloned().unwrap_or_default();
+        let typed_bests = config.bests.map(|best| best.map(clock).unwrap_or_default());
+        let mut window = Self {
+            page: Page::Live,
+            program: home.join("smw-ninji-tracker.exe"),
+            font: config.look.font.clone(),
+            font_previewed: theme::load_fonts(context, &config.look.font),
+            folder,
+            config,
+            saved: None,
+            can_save: loaded.is_ok(),
+            ffmpeg: None,
+            tracker: None,
+            unsent: Vec::new(),
+            next_start: Instant::now(),
+            report: None,
+            store: None,
+            attempts: Vec::new(),
+            tracked_bests: [None; 4],
+            shared_bests: None,
+            records: Records::default(),
+            typed_bests,
+            filter: Filter::default(),
+            removed: None,
+            removing: None,
+            study: None,
+            level: None,
+            runs: Vec::new(),
+            compared: None,
+            spot: None,
+            spot_is_shown: Arc::default(),
+            line: Vec::new(),
+            icons: Vec::new(),
+            cameras: Vec::new(),
+            camera_list: None,
+            cameras_asked: None,
+            picker: None,
+            problem: loaded
+                .err()
+                .map(|error| format!("Your settings could not be read, so changes won't be saved. Open the app again. {error}")),
+            confirming: false,
+            copied_at: None,
+        };
+        window.level = KnownLevel::load(&window.folder, context);
+        window.find_ffmpeg(context);
+        window.open_store();
+        window.find_runs();
+        window.load_icons(context);
+        window
+    }
+
+    fn open_store(&mut self) {
+        match open_store(&self.folder) {
+            Ok(store) => self.store = Some(store),
+            Err(error) => self.problem = Some(format!("Your attempts can't be saved: {error}")),
+        }
+        self.load_attempts();
+    }
+
+    fn session(&self) -> Option<i64> {
+        self.store.as_ref().map(Store::session)
+    }
+
+    fn load_attempts(&mut self) {
+        match self.store.as_ref().map(Store::attempts) {
+            Some(Ok(attempts)) => self.attempts = attempts,
+            Some(Err(error)) => self.problem = Some(format!("Your attempts could not be read: {error}")),
+            None => {}
+        }
+        match self.store.as_ref().map(Store::bests) {
+            Some(Ok(bests)) => self.tracked_bests = bests,
+            Some(Err(error)) => self.problem = Some(format!("Your best times could not be read: {error}")),
+            None => {}
+        }
+    }
+
+    fn bests(&self) -> Bests {
+        self.records.shown(self.known_bests())
+    }
+
+    fn known_bests(&self) -> Bests {
+        bests::known(self.config.game_bests, self.tracked_bests, self.config.bests)
+    }
+
+    fn share_bests(&mut self) {
+        let (bests, golden) = (self.bests(), self.records.golden());
+        if self.shared_bests != Some((bests, golden)) && write_bests(&self.folder, bests, golden).is_ok() {
+            self.shared_bests = Some((bests, golden));
+        }
+    }
+
+    fn record(&mut self, ended: Ended, at: SystemTime) {
+        let finish = ended.time.filter(|_| ended.outcome == Outcome::Finished);
+        let beaten = self.records.ended(ended.part_one, finish, self.known_bests());
+        self.config.game_bests = self.config.game_bests.map(|times| bests::absorb(times, beaten));
+        let added = self.store.as_ref().map(|store| store.add(ended, unix_seconds(at)));
+        self.load_attempts();
+        match added {
+            Some(Ok(attempt)) if finish.is_some() => self.keep_run(attempt, finish),
+            Some(Err(error)) => self.problem = Some(format!("An attempt could not be saved: {error}")),
+            _ => {}
+        }
+    }
+
+    fn start_session(&mut self, context: &egui::Context) {
+        self.receive(context);
+        self.send(Command::StartOver);
+        if let Some(Err(error)) = self.store.as_mut().map(Store::start_session) {
+            self.problem = Some(format!("A new session could not be saved: {error}"));
+        }
+        self.removed = None;
+    }
+
+    fn find_ffmpeg(&mut self, context: &egui::Context) {
+        let home = self.program.parent().unwrap_or(Path::new("."));
+        self.ffmpeg = find_ffmpeg(self.config.ffmpeg.as_deref(), home);
+        self.cameras_asked = None;
+        self.list_cameras(context);
+        if self.level.is_none() && self.study.is_none() {
+            self.start_study();
+        }
+    }
+
+    fn list_cameras(&mut self, context: &egui::Context) {
+        let Some(ffmpeg) = self.ffmpeg.clone() else { return };
+        if self.cameras_asked.is_none_or(|asked| asked.elapsed() > CAMERAS_AGE) {
+            self.cameras_asked = Some(Instant::now());
+            self.camera_list = Some(in_background(context, move || cameras(&ffmpeg).unwrap_or_default()));
+        }
+    }
+
+    fn save(&mut self) {
+        if !self.can_save || self.saved.as_ref() == Some(&self.config) {
+            return;
+        }
+        let look = &self.config.look;
+        let same_icons = self.saved.as_ref().is_some_and(|saved| saved.look.icons == look.icons);
+        let icons = if same_icons { Ok(()) } else { write_icons(&self.folder, &look.icons) };
+        let written = icons.and_then(|()| write_look(&self.folder, look));
+        match written.and_then(|()| self.config.save(&self.folder.join("settings.txt"))) {
+            Ok(()) => {
+                self.saved = Some(self.config.clone());
+                self.problem.take_if(|problem| problem.starts_with(UNSAVED));
+            }
+            Err(error) => self.problem = Some(format!("{UNSAVED}: {error}")),
+        }
+    }
+
+    fn receive(&mut self, context: &egui::Context) {
+        let messages = self.tracker.as_ref().map(Tracker::messages).unwrap_or_default();
+        for (message, at) in messages {
+            match message {
+                Message::Report(report) => self.report = Some(report),
+                Message::Map => self.use_new_map(context),
+                Message::Split(part_one) => self.records.split(part_one, self.known_bests()),
+                Message::Bests(times) => {
+                    if self.config.game_bests != Some(times) {
+                        self.records.game_shows(times);
+                        self.config.game_bests = Some(times);
+                    }
+                }
+                Message::Ended(ended) => {
+                    self.spot = None;
+                    self.record(ended, at);
+                }
+                Message::Spot(spot) => {
+                    if self.spot.is_none_or(|before| spot.time < before.time) {
+                        self.line.clear();
+                    }
+                    self.line.extend(spot.gap.map(|gap| (spot.section, spot.x, gap)));
+                    self.spot = Some(spot);
+                }
+            }
+        }
+    }
+
+    fn keep_tracking(&mut self, context: &egui::Context) {
+        self.receive(context);
+        if let Some(tracker) = &mut self.tracker {
+            if tracker.is_running() {
+                return;
+            }
+            self.tracker = None;
+            self.report = None;
+            self.next_start = Instant::now() + RETRY;
+        }
+        if Instant::now() < self.next_start || self.picker.as_ref().is_some_and(Picker::is_waiting) {
+            return;
+        }
+        self.next_start = Instant::now() + RETRY;
+        if self.ffmpeg.is_none() {
+            self.find_ffmpeg(context);
+        }
+        let Some(ffmpeg) = &self.ffmpeg else { return };
+        match Tracker::start(&self.program, ffmpeg, &self.config, &self.folder, context.clone(), Arc::clone(&self.spot_is_shown))
+        {
+            Ok(tracker) => {
+                self.tracker = Some(tracker);
+                self.compared = None;
+                for command in std::mem::take(&mut self.unsent) {
+                    self.send(command);
+                }
+            }
+            Err(error) => self.problem = Some(format!("The tracker could not start: {error}")),
+        }
+    }
+
+    fn restart(&mut self, context: &egui::Context) {
+        self.receive(context);
+        self.tracker = None;
+        self.report = None;
+        self.next_start = Instant::now();
+    }
+
+    fn send(&mut self, command: Command) {
+        if !self.tracker.as_mut().is_some_and(|tracker| tracker.send(command)) {
+            self.unsent.push(command);
+        }
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui) {
+        ui.label(RichText::new("Ninji Tracker").font(display(24.0)).color(INK));
+        ui.add_space(18.0);
+        for (page, name) in PAGES {
+            if page_link(ui, name, self.page == page) {
+                self.page = page;
+                self.picker = None;
+                theme::hide_locations(ui);
+            }
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            let needed = match self.report.map(|report| report.status) {
+                _ if self.ffmpeg.is_none() => "FFmpeg Is Missing",
+                Some(status @ (Status::WaitingForCamera | Status::LookingForTimer)) => status.text(),
+                _ => return,
+            };
+            ui.label(RichText::new(needed).color(QUIET));
+        });
+    }
+
+    fn pages(&mut self, ui: &mut Ui) {
+        let side = Frame::new().fill(SIDEBAR).inner_margin(18);
+        egui::Panel::left("pages").exact_size(210.0).resizable(false).show_separator_line(false).frame(side).show(ui, |ui| {
+            self.sidebar(ui);
+        });
+        egui::CentralPanel::default().frame(Frame::new().fill(SURFACE).inner_margin(26)).show(ui, |ui| {
+            self.show_problem(ui);
+            match self.page {
+                Page::Live => scrolling(ui, |ui| self.live(ui)),
+                Page::Attempts => self.history(ui),
+                Page::Overlay => {
+                    title(ui, "Overlay");
+                    ui.add_space(8.0);
+                    self.preview(ui, ui.available_height() * PREVIEW_SHARE);
+                    scrolling(ui, |ui| self.overlay(ui));
+                }
+                Page::Compare => scrolling(ui, |ui| self.compare(ui)),
+                Page::Settings => scrolling(ui, |ui| self.settings(ui)),
+            }
+        });
+    }
+
+    fn show_problem(&mut self, ui: &mut Ui) {
+        let Some(problem) = &self.problem else { return };
+        let dismiss = |ui: &mut Ui| {
+            let dismissed = ui.button("Dismiss").clicked();
+            ui.add(egui::Label::new(RichText::new(problem).color(ui.visuals().error_fg_color)).wrap());
+            dismissed
+        };
+        if ui.horizontal(dismiss).inner {
+            self.problem = None;
+        }
+    }
+}
+
+fn open_store(folder: &Path) -> Result<Store, Box<dyn Error>> {
+    fs::create_dir_all(folder)?;
+    let earlier_file = folder.join(SESSION);
+    let mut store = Store::open(&folder.join("attempts.db"))?;
+    if store.is_empty()? {
+        store.import(Tally::load(&earlier_file)?.endings())?;
+    }
+    if let Some(saved) = fs::metadata(&earlier_file).and_then(|details| details.modified()).ok().and_then(unix_seconds) {
+        store.fill_days(saved)?;
+    }
+    Ok(store)
+}
+
+fn in_background<T: Send + 'static>(context: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+    let (sender, result) = mpsc::channel();
+    let context = context.clone();
+    thread::spawn(move || {
+        let _ = sender.send(work());
+        context.request_repaint();
+    });
+    result
+}
+
+fn unix_seconds(at: SystemTime) -> Option<i64> {
+    at.duration_since(UNIX_EPOCH).ok().and_then(|since| i64::try_from(since.as_secs()).ok())
+}
+
+fn scrolling(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        ui.set_max_width(ui.available_width().min(READING_WIDTH) - 12.0);
+        contents(ui);
+    });
+}
+
+impl eframe::App for Window {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let context = ui.ctx().clone();
+        if let Some(list) = self.camera_list.as_ref().and_then(|list| list.try_recv().ok()) {
+            self.cameras = list;
+        }
+        self.check_snapshot(&context);
+        self.keep_tracking(&context);
+        self.check_study(&context);
+        self.keep_comparison();
+        self.spot_is_shown.store(self.config.set_up && self.page == Page::Overlay, Ordering::Relaxed);
+        if self.config.set_up {
+            self.pages(ui);
+        } else {
+            egui::CentralPanel::default().frame(Frame::new().fill(SURFACE).inner_margin(26)).show(ui, |ui| {
+                self.show_problem(ui);
+                scrolling(ui, |ui| self.setup(ui));
+            });
+        }
+        self.save();
+        self.share_bests();
+        context.request_repaint_after(Duration::from_secs(1));
+    }
+}
+
+fn only_one(home: &Path) -> Result<Option<File>, ()> {
+    let folder = home.join("overlay");
+    let file = fs::create_dir_all(&folder).and_then(|()| File::create(folder.join("app.lock")));
+    let Ok(file) = file else { return Ok(None) };
+    let started = Instant::now();
+    while let Err(TryLockError::WouldBlock) = file.try_lock() {
+        if started.elapsed() > RETRY {
+            return Err(());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(Some(file))
+}
+
+fn main() -> eframe::Result {
+    let program = std::env::current_exe().unwrap_or_default();
+    let home = program.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let Ok(_lock) = only_one(&home) else {
+        rfd::MessageDialog::new().set_title("SMW Ninji Tracker").set_description("Ninji Tracker is already open.").show();
+        return Ok(());
+    };
+    let viewport = egui::ViewportBuilder::default().with_inner_size([1180.0, 860.0]).with_min_inner_size([1170.0, 560.0]);
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    eframe::run_native(
+        "SMW Ninji Tracker",
+        options,
+        Box::new(move |creation| {
+            theme::dress(&creation.egui_ctx);
+            Ok(Box::new(Window::new(&home, &creation.egui_ctx)))
+        }),
+    )
+}

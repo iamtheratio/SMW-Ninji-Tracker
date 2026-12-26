@@ -1,0 +1,176 @@
+use crate::attempts::{Ending, Outcome};
+use crate::bests::{self, GameBests};
+use crate::files::numbers;
+use crate::progress::Spot;
+use crate::tally::{Counts, Tally};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Pause,
+    Resume,
+    StartOver,
+    Add(Outcome, Option<u32>),
+    Remove(Outcome, Option<u32>),
+    Compare(Option<i64>),
+}
+
+impl Command {
+    pub fn line(self) -> String {
+        let attempt = |action: &str, outcome: Outcome, time: Option<u32>| {
+            let finished = u8::from(outcome == Outcome::Finished);
+            format!("{action},{finished},{}", time.map_or_else(String::new, |time| time.to_string()))
+        };
+        match self {
+            Self::Pause => "pause".to_owned(),
+            Self::Resume => "resume".to_owned(),
+            Self::StartOver => "start-over".to_owned(),
+            Self::Add(outcome, time) => attempt("add", outcome, time),
+            Self::Remove(outcome, time) => attempt("remove", outcome, time),
+            Self::Compare(run) => format!("compare,{}", run.map_or_else(String::new, |run| run.to_string())),
+        }
+    }
+
+    pub fn read(line: &str) -> Option<Self> {
+        let parts: Vec<&str> = line.split(',').collect();
+        match parts.as_slice() {
+            ["pause"] => Some(Self::Pause),
+            ["resume"] => Some(Self::Resume),
+            ["start-over"] => Some(Self::StartOver),
+            ["compare", ""] => Some(Self::Compare(None)),
+            ["compare", run] => run.parse().ok().map(|run| Self::Compare(Some(run))),
+            [action, finished, time] => {
+                let outcome = match *finished {
+                    "0" => Outcome::Failed,
+                    "1" => Outcome::Finished,
+                    _ => return None,
+                };
+                let time = if time.is_empty() { None } else { Some(time.parse().ok()?) };
+                match *action {
+                    "add" => Some(Self::Add(outcome, time)),
+                    "remove" => Some(Self::Remove(outcome, time)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub fn apply(self, tally: &mut Tally) {
+        match self {
+            Self::Pause => tally.set_paused(true),
+            Self::Resume => tally.set_paused(false),
+            Self::StartOver => tally.start_over(),
+            Self::Add(outcome, time) => tally.add(outcome, time),
+            Self::Remove(outcome, time) => tally.remove(outcome, time),
+            Self::Compare(_) => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    WaitingForCamera,
+    LookingForTimer,
+    Counting,
+}
+
+impl Status {
+    const ALL: [Self; 3] = [Self::WaitingForCamera, Self::LookingForTimer, Self::Counting];
+
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::WaitingForCamera => "Waiting for the Camera",
+            Self::LookingForTimer => "Start a Run to Begin",
+            Self::Counting => "Counting",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub status: Status,
+    pub paused: bool,
+    pub counts: Counts,
+}
+
+impl Report {
+    pub fn line(&self) -> String {
+        let Counts { failed, finished, best, played_seconds, .. } = self.counts;
+        let status = Status::ALL.iter().position(|&status| status == self.status).unwrap_or(0);
+        format!("report,{status},{},{failed},{finished},{},{played_seconds}", u8::from(self.paused), best.unwrap_or(0))
+    }
+
+    pub fn read(line: &str) -> Option<Self> {
+        let [status, paused, failed, finished, best, played_seconds] = numbers::<u64, 6>(line.strip_prefix("report,")?)?;
+        let (failed, finished) = (u32::try_from(failed).ok()?, u32::try_from(finished).ok()?);
+        let best = Some(u32::try_from(best).ok()?).filter(|&best| best > 0);
+        let counts = Counts { attempts: failed.saturating_add(finished), failed, finished, best, played_seconds };
+        Some(Self { status: *Status::ALL.get(usize::try_from(status).ok()?)?, paused: paused == 1, counts })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reached {
+    pub section: u32,
+    pub screen: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ended {
+    pub outcome: Outcome,
+    pub time: Option<u32>,
+    pub part_one: Option<u32>,
+    pub reached: Option<Reached>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Message {
+    Report(Report),
+    Ended(Ended),
+    Spot(Spot),
+    Bests(GameBests),
+    Split(u32),
+    Map,
+}
+
+impl Message {
+    pub fn ended(ending: Ending, spot: Option<Spot>) -> String {
+        let (section, screen) = spot.map_or((0, 0), |spot| (spot.section + 1, spot.screen()));
+        let finished = u8::from(ending.outcome == Outcome::Finished);
+        format!("ended,{finished},{},{section},{screen},{}", ending.time, ending.part_one.unwrap_or(0))
+    }
+
+    pub fn bests(bests: GameBests) -> String {
+        format!("bests,{}", bests::write(bests))
+    }
+
+    pub fn split(part_one: u32) -> String {
+        format!("split,{part_one}")
+    }
+
+    pub const MAP: &str = "map";
+
+    pub fn read(line: &str) -> Option<Self> {
+        if line == Self::MAP {
+            return Some(Self::Map);
+        }
+        if let Some(part_one) = line.strip_prefix("split,") {
+            return part_one.parse().ok().map(Self::Split);
+        }
+        if let Some(times) = line.strip_prefix("bests,") {
+            return bests::parse(times).map(Self::Bests);
+        }
+        let Some(ended) = line.strip_prefix("ended,") else {
+            return Report::read(line).map(Self::Report).or_else(|| Spot::read(line).map(Self::Spot));
+        };
+        let [finished, time, section, screen, part_one] = numbers(ended)?;
+        let outcome = match finished {
+            0 => Outcome::Failed,
+            1 => Outcome::Finished,
+            _ => return None,
+        };
+        let part_one = Some(part_one).filter(|&part| part > 0 && part <= time);
+        let reached = (section > 0).then_some(Reached { section, screen });
+        Some(Self::Ended(Ended { outcome, time: Some(time), part_one, reached }))
+    }
+}

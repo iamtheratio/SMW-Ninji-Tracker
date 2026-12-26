@@ -1,0 +1,157 @@
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::area::Area;
+use crate::bests::{self, Bests, GameBests};
+use crate::files::{read_or_set_aside, replace};
+use crate::look::Look;
+
+const LARGEST_FILE: u64 = 64 * 1024;
+const BEST_NAMES: [&str; 4] = ["part-one-pb", "part-two-pb", "sum-of-best-pb", "full-run-pb"];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Against {
+    #[default]
+    Recording,
+    LatestBest,
+    Attempt(i64),
+}
+
+impl Against {
+    fn write(self) -> String {
+        match self {
+            Self::Recording => "recording".to_owned(),
+            Self::LatestBest => "latest-pb".to_owned(),
+            Self::Attempt(id) => id.to_string(),
+        }
+    }
+
+    fn read(text: &str) -> Self {
+        match text {
+            "latest-pb" => Self::LatestBest,
+            _ => text.parse().map_or(Self::Recording, Self::Attempt),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    pub camera: String,
+    pub area: Option<Area>,
+    pub ffmpeg: Option<PathBuf>,
+    pub personal_best: Option<PathBuf>,
+    pub against: Against,
+    pub bests: Bests,
+    pub game_bests: Option<GameBests>,
+    pub look: Look,
+    pub set_up: bool,
+}
+
+pub fn read_time(text: &str) -> Option<u32> {
+    let (seconds, part) = text.trim().split_once('.').unwrap_or((text.trim(), "0"));
+    let plain =
+        |digits: &str, longest| (1..=longest).contains(&digits.len()) && digits.bytes().all(|digit| digit.is_ascii_digit());
+    if !plain(seconds, 3) || !plain(part, 2) {
+        return None;
+    }
+    let hundredths: u32 = format!("{part:0<2}").parse().ok()?;
+    Some(seconds.parse::<u32>().ok()? * 100 + hundredths).filter(|&time| time > 0)
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            camera: "OBS Virtual Camera".to_owned(),
+            area: None,
+            ffmpeg: None,
+            personal_best: None,
+            against: Against::default(),
+            bests: [None; 4],
+            game_bests: None,
+            look: Look::default(),
+            set_up: false,
+        }
+    }
+}
+
+impl Config {
+    pub fn load(file: &Path) -> io::Result<Self> {
+        read_or_set_aside(file, LARGEST_FILE).map(|text| Self::read(&text))
+    }
+
+    pub fn read(text: &str) -> Self {
+        let mut config = Self::default();
+        for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
+            match name {
+                "camera" => config.camera = value.to_owned(),
+                "game-area" => config.area = Area::parse(value),
+                "game-bests" => config.game_bests = bests::parse(value),
+                "compare" => config.against = Against::read(value),
+                "set-up" => config.set_up = value == "yes",
+                "ffmpeg" => config.ffmpeg = Some(PathBuf::from(value)),
+                "personal-best" => config.personal_best = Some(PathBuf::from(value)),
+                _ => {
+                    if let Some(index) = BEST_NAMES.iter().position(|&best| best == name) {
+                        config.bests[index] = value.parse().ok();
+                    } else {
+                        let _ = config.look.set(name, value);
+                    }
+                }
+            }
+        }
+        config
+    }
+
+    pub fn write(&self) -> String {
+        let mut text = format!(
+            "camera={}\nset-up={}\ncompare={}\n",
+            self.camera,
+            if self.set_up { "yes" } else { "no" },
+            self.against.write()
+        );
+        for (name, path) in [("ffmpeg", &self.ffmpeg), ("personal-best", &self.personal_best)] {
+            if let Some(path) = path.as_deref().and_then(Path::to_str) {
+                text += &format!("{name}={path}\n");
+            }
+        }
+        if let Some(area) = self.area {
+            text += &format!("game-area={}\n", area.write());
+        }
+        if let Some(times) = self.game_bests {
+            text += &format!("game-bests={}\n", bests::write(times));
+        }
+        for (name, best) in BEST_NAMES.iter().zip(self.bests) {
+            if let Some(time) = best {
+                text += &format!("{name}={time}\n");
+            }
+        }
+        text + &self.look.lines()
+    }
+
+    pub fn save(&self, file: &Path) -> io::Result<()> {
+        replace(file, &self.write())
+    }
+}
+
+fn package_folders() -> Vec<PathBuf> {
+    let Some(home) = std::env::home_dir() else {
+        return Vec::new();
+    };
+    let packages = home.join(["AppData", "Local", "Microsoft", "WinGet", "Packages"].iter().collect::<PathBuf>());
+    let inside = |folder: PathBuf| folder.read_dir().into_iter().flatten().flatten().map(|entry| entry.path());
+    let ffmpeg = inside(packages).filter(|path| path.to_string_lossy().contains("FFmpeg"));
+    ffmpeg.flat_map(inside).map(|version| version.join("bin")).collect()
+}
+
+pub fn find_ffmpeg(chosen: Option<&Path>, beside: &Path) -> Option<PathBuf> {
+    let is_ffmpeg = |path: &Path| {
+        let named = path.file_stem().is_some_and(|name| name.eq_ignore_ascii_case("ffmpeg"));
+        named && path.is_absolute() && path.is_file()
+    };
+    if let Some(path) = chosen.filter(|path| is_ffmpeg(path)) {
+        return Some(path.to_path_buf());
+    }
+    let searched = std::env::var_os("PATH").unwrap_or_default();
+    let folders = std::iter::once(beside.to_path_buf()).chain(std::env::split_paths(&searched)).chain(package_folders());
+    folders.map(|folder| folder.join("ffmpeg.exe")).find(|path| is_ffmpeg(path))
+}

@@ -1,0 +1,206 @@
+use std::fs;
+
+use eframe::egui::{self, Align, Layout, RichText, Ui, vec2};
+use ninji_tracker::attempts::Outcome;
+use ninji_tracker::bests::Records;
+use ninji_tracker::config::Against;
+use ninji_tracker::control::{Command, Ended};
+use ninji_tracker::timer::clock;
+
+use crate::Window;
+use crate::store::{self, Attempt, Format};
+use crate::theme::{ACCENT, INK, QUIET, SUNKEN, action_button, choice, main_button, note, section, title, trash_button};
+
+const ROW: f32 = 36.0;
+const WIDTHS: [f32; 8] = [72.0, 72.0, 170.0, 130.0, 68.0, 70.0, 70.0, 60.0];
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Filter {
+    outcome: Option<Outcome>,
+    this_session: bool,
+}
+
+fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 8], action: impl FnOnce(&mut Ui)) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), egui::Sense::hover());
+    if shaded {
+        ui.painter().rect_filled(rect, 4.0, ui.visuals().faint_bg_color);
+    }
+    let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
+    inside.spacing_mut().item_spacing.x = 0.0;
+    inside.add_space(12.0);
+    for (text, width) in texts.into_iter().zip(WIDTHS) {
+        inside.allocate_ui_with_layout(vec2(width, ROW), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_width(width);
+            ui.label(text);
+        });
+    }
+    inside.with_layout(Layout::right_to_left(Align::Center), action);
+}
+
+impl Window {
+    pub fn history(&mut self, ui: &mut Ui) {
+        title(ui, "Attempts");
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            for (label, outcome) in
+                [("All Results", None), ("Finishes", Some(Outcome::Finished)), ("Death + Resets", Some(Outcome::Failed))]
+            {
+                if choice(ui, label, self.filter.outcome == outcome) {
+                    self.filter.outcome = outcome;
+                }
+            }
+            ui.add_space(14.0);
+            for (label, this_session) in [("All Sessions", false), ("This Session", true)] {
+                if choice(ui, label, self.filter.this_session == this_session) {
+                    self.filter.this_session = this_session;
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.menu_button("Export", |ui| {
+                    for (label, format, ending) in
+                        [("Text", Format::Text, "txt"), ("CSV", Format::Csv, "csv"), ("JSON", Format::Json, "json")]
+                    {
+                        if ui.button(label).clicked() {
+                            ui.close();
+                            self.export(format, ending);
+                        }
+                    }
+                });
+                ui.menu_button("Add Missed", |ui| {
+                    for outcome in [Outcome::Failed, Outcome::Finished] {
+                        if ui.button(store::result(outcome)).clicked() {
+                            ui.close();
+                            self.add_missed(outcome);
+                        }
+                    }
+                });
+            });
+        });
+        if let Some(attempt) = self.removed.clone() {
+            ui.horizontal(|ui| {
+                ui.label(format!("Attempt {} was removed.", attempt.id));
+                if ui.button("Undo").clicked() {
+                    self.set_removed(&attempt, false);
+                }
+            });
+        }
+        ui.add_space(6.0);
+        self.table(ui);
+    }
+
+    fn shown(&self) -> Vec<&Attempt> {
+        let Filter { outcome, this_session } = self.filter;
+        let session = self.session();
+        let wanted = |attempt: &&Attempt| {
+            outcome.is_none_or(|outcome| attempt.outcome == outcome) && (!this_session || Some(attempt.session) == session)
+        };
+        self.attempts.iter().filter(wanted).collect()
+    }
+
+    fn table(&mut self, ui: &mut Ui) {
+        let shown = self.shown();
+        if shown.is_empty() {
+            ui.label("No attempts here yet.");
+            return;
+        }
+        let (mut removing, mut comparing) = (None, None);
+        let compared = self.chosen_run();
+        egui::Frame::new().fill(SUNKEN).corner_radius(4).show(ui, |ui| {
+            cells(ui, false, store::COLUMNS.map(|name| RichText::new(name).strong().color(INK)), |_| {});
+        });
+        ui.spacing_mut().item_spacing.y = 0.0;
+        egui::ScrollArea::vertical().id_salt("attempts").auto_shrink(false).show_rows(ui, ROW, shown.len(), |ui, rows| {
+            for index in rows {
+                let attempt = shown[shown.len() - 1 - index];
+                let unknown = || "Unknown".to_owned();
+                let quiet = |text: String| RichText::new(text).color(QUIET);
+                let color = if attempt.outcome == Outcome::Finished { ACCENT } else { INK };
+                let texts = [
+                    quiet(attempt.id.to_string()),
+                    quiet(attempt.session.to_string()),
+                    quiet(attempt.date.clone().unwrap_or_else(unknown)),
+                    RichText::new(store::result(attempt.outcome)).color(color),
+                    RichText::new(attempt.time.map_or_else(unknown, clock)).color(INK),
+                    quiet(store::frames(attempt.time).map_or_else(unknown, |frames| frames.to_string())),
+                    quiet(attempt.reached.map_or_else(|| "-".to_owned(), |reached| reached.section.to_string())),
+                    quiet(attempt.reached.map_or_else(|| "-".to_owned(), |reached| reached.screen.to_string())),
+                ];
+                cells(ui, index % 2 == 1, texts, |ui| {
+                    ui.add_space(12.0);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if trash_button(ui, "Remove").clicked() {
+                        removing = Some(attempt.clone());
+                    }
+                    if attempt.outcome == Outcome::Finished {
+                        let chosen = compared == Some(attempt.id);
+                        let is_saved = self.runs.iter().any(|&(run, _)| run == attempt.id);
+                        let name = if chosen { "Comparing" } else { "Compare" };
+                        let button = ui.add_enabled(is_saved, |ui: &mut Ui| action_button(ui, name, chosen));
+                        if button.on_disabled_hover_text("The path of this run wasn't saved on the current map.").clicked() {
+                            comparing = Some(attempt.id);
+                        }
+                    }
+                });
+            }
+        });
+        if removing.is_some() {
+            self.removing = removing;
+        }
+        if let Some(attempt) = comparing {
+            self.config.against = Against::Attempt(attempt);
+        }
+        self.confirm_removal(ui);
+    }
+
+    fn confirm_removal(&mut self, ui: &mut Ui) {
+        let Some(attempt) = self.removing.clone() else {
+            return;
+        };
+        let answer = egui::Modal::new(egui::Id::unique("remove")).show(ui.ctx(), |ui| {
+            ui.set_width(340.0);
+            section(ui, &format!("Remove Attempt {}?", attempt.id));
+            note(ui, "It will no longer count in your numbers.");
+            ui.add_space(10.0);
+            ui.horizontal(|ui| (main_button(ui, "Remove"), ui.button("Cancel").clicked())).inner
+        });
+        let (confirmed, cancelled) = answer.inner;
+        if confirmed {
+            self.set_removed(&attempt, true);
+        }
+        if confirmed || cancelled || answer.should_close() {
+            self.removing = None;
+        }
+    }
+
+    fn set_removed(&mut self, attempt: &Attempt, removed: bool) {
+        let Some(store) = &self.store else { return };
+        if let Err(error) = store.set_removed(attempt.id, removed) {
+            self.problem = Some(format!("That attempt could not be changed: {error}"));
+            return;
+        }
+        if Some(attempt.session) == self.session() {
+            let Attempt { outcome, time, .. } = *attempt;
+            self.send(if removed { Command::Remove(outcome, time) } else { Command::Add(outcome, time) });
+        }
+        if removed && self.attempts.last().is_some_and(|latest| latest.id == attempt.id) {
+            self.records = Records::default();
+        }
+        self.removed = removed.then(|| attempt.clone());
+        self.load_attempts();
+        self.find_runs();
+    }
+
+    fn add_missed(&mut self, outcome: Outcome) {
+        self.record(Ended { outcome, time: None, part_one: None, reached: None }, std::time::SystemTime::now());
+        self.send(Command::Add(outcome, None));
+    }
+
+    fn export(&mut self, format: Format, ending: &str) {
+        let text = store::export(&self.shown(), format);
+        let chosen =
+            rfd::FileDialog::new().add_filter(ending, &[ending]).set_file_name(format!("Ninji Attempts.{ending}")).save_file();
+        if let Some(Err(error)) = chosen.map(|file| fs::write(file, text)) {
+            self.problem = Some(format!("The export could not be saved: {error}"));
+        }
+    }
+}

@@ -1,0 +1,79 @@
+use std::fs;
+
+use ninji_tracker::level::{Level, SEEN, Section, Step};
+
+fn section() -> Section {
+    let step = |time, x| Step { time, camera: (0, 0), mario: Some((x, 50)) };
+    let path = vec![step(0, 100), step(10, 120), step(20, 110), step(30, 140), Step { time: 32, camera: (4, 0), mario: None }];
+    Section { width: 3, height: 2, colors: vec![[1, 2, 3]; 6], ground: vec![7; 6], flags: vec![SEEN; 6], path }
+}
+
+#[test]
+fn a_level_survives_saving_and_refuses_damage() {
+    let folder = std::env::temp_dir().join(format!("ninji-level-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("level.bin");
+    let level = Level { total: 2972, sections: vec![section(), section()] };
+    level.save(&file).unwrap();
+    assert_eq!(Level::load(&file), Some(level));
+    let bytes = fs::read(&file).unwrap();
+    let mut huge = bytes.clone();
+    huge[16..20].copy_from_slice(&i32::MAX.to_le_bytes());
+    for damaged in [&bytes[..bytes.len() - 1], &bytes[..10], &[], &huge] {
+        fs::write(&file, damaged).unwrap();
+        assert_eq!(Level::load(&file), None);
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn compares_against_the_first_time_the_best_run_got_there() {
+    let section = section();
+    assert_eq!((section.time_at(99), section.time_at(100)), (None, Some(0)));
+    assert_eq!(section.time_at(110), Some(5));
+    assert_eq!(section.time_at(120), Some(10));
+    assert_eq!(section.time_at(130), Some(20));
+    assert_eq!(section.time_at(141), None);
+    assert_eq!(section.mario_at(12), Some((120, 50)));
+    assert_eq!(section.mario_at(40), Some((140, 50)));
+}
+
+#[test]
+fn pictures_are_plain_bitmaps() {
+    let picture = section().picture();
+    assert_eq!((&picture[..2], picture.len()), (&b"BM"[..], 54 + 2 * 12));
+    assert_eq!(picture[54..57], [3, 2, 1]);
+}
+
+fn run(total: u32, shift: i32) -> Level {
+    let path = |from: u32, until: u32| {
+        let step = |time: u32| Step { time, camera: (0, 0), mario: Some(((time - from) as i32 + shift, 50)) };
+        (from..=until).step_by(4).map(step).collect::<Vec<_>>()
+    };
+    let sections = [(0, total / 2), (total / 2, total)];
+    Level { total, sections: sections.map(|(from, until)| Section { path: path(from, until), ..Section::default() }).to_vec() }
+}
+
+#[test]
+fn a_finished_run_can_be_raced_on_the_same_level() {
+    let mut level = Level {
+        total: 1000,
+        sections: run(1000, 0)
+            .sections
+            .into_iter()
+            .zip([section(), section()])
+            .map(|(run, map)| Section { path: run.path, ..map })
+            .collect(),
+    };
+    let faster = run(980, 5);
+    assert!(faster.is_whole_run() && level.is_same_level(&faster));
+    assert!(!level.is_same_level(&run(1400, 0)));
+    let (before, picture) = (level.key(), level.sections[0].picture());
+    level.follow_run(&faster);
+    assert_eq!((level.total, level.key(), level.sections[0].picture()), (980, faster.key(), picture));
+    assert_ne!(before, level.key());
+    let mut lost = faster.clone();
+    lost.sections[1].path.drain(10..80);
+    assert!(!lost.is_whole_run());
+    assert!(!Level { total: 1400, ..faster }.is_whole_run());
+}

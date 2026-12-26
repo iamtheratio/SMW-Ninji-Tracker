@@ -1,0 +1,15 @@
+[package]
+name = "ninji-settings"
+version = "0.1.0"
+edition = "2024"
+description = "App window for SMW Ninji Tracker"
+publish = false
+
+[dependencies]
+eframe = { version = "=0.38.1", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+rfd = { version = "=0.18.0", default-features = false }
+rusqlite = { version = "=0.44.0", default-features = false }
+smw-ninji-tracker = { path = ".." }
+
+[lints]
+workspace = true

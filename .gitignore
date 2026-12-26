@@ -1,0 +1,6 @@
+/target/
+/dist/
+/overlay/
+*.mkv
+*.mp4
+*.exe

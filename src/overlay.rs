@@ -1,0 +1,102 @@
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::bests::Bests;
+use crate::files::{replace, replace_bytes};
+use crate::icons::{self, Icon};
+use crate::level::Level;
+use crate::look::Look;
+use crate::progress::Progress;
+use crate::tally::Counts;
+
+pub const LEVEL: &str = "level.bin";
+pub const PAGE_NAME: &str = "overlay.html";
+pub const SESSION: &str = "session.txt";
+pub const FINISHED_RUN: &str = "finished-run.bin";
+const RUNS: &str = "runs";
+const LEVEL_SCRIPT: &str = "level.js";
+const PICTURES: [&str; 2] = ["level-1.bmp", "level-2.bmp"];
+const PAGE: &str = include_str!("../assets/overlay.html");
+
+pub struct Overlay {
+    numbers: PathBuf,
+    progress: PathBuf,
+    shown: Option<Counts>,
+}
+
+pub fn script(counts: &Counts) -> String {
+    let Counts { attempts, failed, finished, played_seconds, .. } = counts;
+    format!("show({{\"attempts\":{attempts},\"failed\":{failed},\"finished\":{finished},\"played\":{played_seconds}}});\n")
+}
+
+pub fn write_look(folder: &Path, look: &Look) -> io::Result<()> {
+    replace(&folder.join("look.js"), &look.script())
+}
+
+pub fn write_icons(folder: &Path, chosen: &[Icon; 2]) -> io::Result<()> {
+    replace(&folder.join("icons.js"), &icons::script(folder, chosen))
+}
+
+pub fn write_bests(folder: &Path, bests: Bests, golden: [bool; 4]) -> io::Result<()> {
+    let times = bests.map(|best| best.map_or_else(|| "null".to_owned(), |time| time.to_string()));
+    replace(&folder.join("bests.js"), &format!("bests([{}],{golden:?});\n", times.join(",")))
+}
+
+pub fn write_level(folder: &Path, level: &Level) -> io::Result<()> {
+    for (picture, section) in PICTURES.iter().zip(&level.sections) {
+        replace_bytes(&folder.join(picture), &section.picture())?;
+    }
+    level.save(&folder.join(LEVEL))?;
+    write_comparison(folder, level)
+}
+
+pub fn write_comparison(folder: &Path, level: &Level) -> io::Result<()> {
+    replace(&folder.join(LEVEL_SCRIPT), &level_script(level))
+}
+
+pub fn run_file(folder: &Path, attempt: i64) -> PathBuf {
+    folder.join(RUNS).join(format!("{attempt}.bin"))
+}
+
+pub fn save_run(folder: &Path, attempt: i64, run: &Level) -> io::Result<()> {
+    fs::create_dir_all(folder.join(RUNS))?;
+    run.save(&run_file(folder, attempt))
+}
+
+pub fn remove_level(folder: &Path) {
+    for name in PICTURES.into_iter().chain([LEVEL, LEVEL_SCRIPT]) {
+        drop(fs::remove_file(folder.join(name)));
+    }
+}
+
+fn level_script(level: &Level) -> String {
+    let sections: Vec<String> = level
+        .sections
+        .iter()
+        .map(|section| {
+            let steps = section.path.iter().filter_map(|step| step.mario.map(|(x, y)| format!("[{},{x},{y}]", step.time)));
+            let path = steps.collect::<Vec<_>>().join(",");
+            format!("{{\"width\":{},\"height\":{},\"path\":[{path}]}}", section.width, section.height)
+        })
+        .collect();
+    format!("level({{\"key\":{},\"sections\":[{}]}});\n", level.key(), sections.join(","))
+}
+
+impl Overlay {
+    pub fn create(folder: &Path) -> io::Result<Self> {
+        fs::create_dir_all(folder)?;
+        replace(&folder.join(PAGE_NAME), PAGE)?;
+        Ok(Self { numbers: folder.join("counts.js"), progress: folder.join("progress.js"), shown: None })
+    }
+
+    pub fn show_progress(&self, progress: &Progress) {
+        drop(replace(&self.progress, &progress.script()));
+    }
+
+    pub fn update(&mut self, counts: Counts) {
+        if self.shown != Some(counts) && replace(&self.numbers, &script(&counts)).is_ok() {
+            self.shown = Some(counts);
+        }
+    }
+}

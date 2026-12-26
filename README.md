@@ -1,0 +1,86 @@
+# SMW Ninji Tracker
+
+Count your Super Mario World Ninji runs while you play, and show them on stream.
+
+![The overlay on a wide stream layout](docs/overlay.png)
+
+The tracker watches your game video and reads the clock on screen. You play. It logs each attempt, death, reset and finish, then updates an overlay you can drop into OBS.
+
+It reads video, so the console or emulator doesn't matter as long as Windows can see the picture as a camera. I built it on an FX Pak with an Elgato Game Capture 4K60 Pro.
+
+## Get it running
+
+You need 64-bit Windows, [FFmpeg](https://www.gyan.dev/ffmpeg/builds/) and a capture card or virtual camera.
+
+1. [Build the app](#build-it) and open `Ninji Tracker.exe`.
+2. Pick `ffmpeg.exe` if the app hasn't found it. The Download FFmpeg button opens the download in your browser; unzip it first.
+3. Pick your capture card. No card? Start the virtual camera in OBS and pick that.
+4. Start a run. The status in the bottom left changes once the tracker finds the clock.
+
+If another program is holding your capture card and you see "No Video Yet", use the OBS virtual camera.
+
+## Put the overlay on stream
+
+1. Open the **Overlay** page and press **Copy**.
+2. Add a Browser source in OBS and tick **Local file**.
+3. Paste the location, then type in the width and height the app shows you.
+
+Side Panel fits a narrow column. Wide Strip fits across a vertical stream. You can change the size, font, colors and what shows, and OBS picks up your changes while it runs.
+
+## Race a run
+
+Open the **Compare** page and choose who you're up against:
+
+- **Recording**: an `.mkv` or `.mp4` of any full run. Yours, or the world record.
+- **Latest PB**: the fastest finish the tracker has saved.
+- **Another Finished Run**: any finish the tracker followed from start to goal. You can also press Compare next to it on the Attempts page.
+
+The overlay then shows both icons on a map of the level, with your gap in seconds. Green means you're ahead.
+
+You don't need a recording to get a map. Finish one run and the tracker draws the level from it. Moving to a new level? Press **Start New Level** under the map.
+
+## Look back at your attempts
+
+The **Attempts** page lists each run with its time, frames, and the section and screen where it ended. Export it as text, CSV or JSON.
+
+Miscounted? Remove the attempt, or press Add Missed. Practicing? Press Pause Counting on the Live page.
+
+## What it does with your data
+
+- Your video stays on your PC. The tracker reads frames and throws them away.
+- It opens no ports and runs no web server. The overlay is a file on your disk.
+- It makes no internet connections. The download button hands a link to your browser.
+- Your attempts, settings and maps sit in the `overlay` folder next to the app. Copy that folder to back them up.
+
+## Known limits
+
+- I've tested it on Windows 11, on Season 8 Level 1, at 60 fps. Other levels and 30 fps video are untested.
+- It needs the Ninji clock on screen. A webcam or alert covering the clock stops the count.
+- It can't tell a death from a reset, so it counts them together.
+
+Found a level it can't read? Open an issue with a short clip.
+
+## Build it
+
+Install [Rust](https://rustup.rs), then run this in PowerShell from the project folder:
+
+```powershell
+rustup toolchain install stable-x86_64-pc-windows-gnu --component llvm-tools
+rustup override set stable-x86_64-pc-windows-gnu
+.\build.ps1
+```
+
+You'll find the app in `dist`. Keep both `.exe` files together.
+
+Run the tests with `.\build.ps1 -Test`.
+
+| Folder | What's in it |
+| --- | --- |
+| `src` | The tracker: reads video, counts runs, builds maps. No outside packages. |
+| `settings` | The app window and the attempt history. |
+| `assets` | The overlay page, icons and clock digits. |
+| `tests` | Tests for counting, maps and settings. |
+
+## Credits
+
+A fan project, not connected to Nintendo. Super Mario World and its characters belong to Nintendo.

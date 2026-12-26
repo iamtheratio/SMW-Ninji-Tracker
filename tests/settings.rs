@@ -1,0 +1,131 @@
+use ninji_tracker::area::Area;
+use ninji_tracker::attempts::{Ending, Outcome};
+use ninji_tracker::config::{Against, Config, read_time};
+use ninji_tracker::control::{Command, Ended, Message, Reached, Report, Status};
+use ninji_tracker::look::{Case, Look};
+use ninji_tracker::progress::Spot;
+use ninji_tracker::tally::{Counts, Tally};
+
+#[test]
+fn each_ending_reaches_the_window() {
+    let ending = Ending { outcome: Outcome::Finished, frame: 90, time: 2986, part_one: Some(1320) };
+    let ended = Ended { outcome: Outcome::Finished, time: Some(2986), part_one: Some(1320), reached: None };
+    assert_eq!(Message::read(&Message::ended(ending, None)), Some(Message::Ended(ended)));
+    let spot = Spot { section: 0, x: 1300, y: 40, time: 990, gap: Some(-12) };
+    let ending = Ending { part_one: None, ..ending };
+    let ended = Ended { part_one: None, reached: Some(Reached { section: 1, screen: 6 }), ..ended };
+    assert_eq!(Message::read(&Message::ended(ending, Some(spot))), Some(Message::Ended(ended)));
+    for spot in [spot, Spot { gap: None, ..spot }] {
+        assert_eq!(Message::read(&spot.line()), Some(Message::Spot(spot)));
+    }
+    assert_eq!(Message::read(&Message::split(1352)), Some(Message::Split(1352)));
+    let bests = [1352, 1590, 2942, 2972];
+    assert_eq!(Message::read(&Message::bests(bests)), Some(Message::Bests(bests)));
+    for wrong in ["bests,1352,1590,2943,2972", "bests,1352,1590,2942,2900", "bests,0,0,0,0", "bests,1352,1590,2942"] {
+        assert_eq!(Message::read(wrong), None);
+    }
+    assert_eq!(Message::read("ended,2,10,0,0,0"), None);
+    assert_eq!(Message::read("ended,1,-4,0,0,0"), None);
+}
+
+#[test]
+fn typed_times_are_read_or_refused() {
+    for (text, time) in [("29.86", 2986), (" 29.8 ", 2980), ("31", 3100), ("0.02", 2)] {
+        assert_eq!(read_time(text), Some(time));
+    }
+    for nonsense in ["", "0", ".5", "29.", "29.864", "-3", "+3.00", "1e5", "29,86", "9999", "é"] {
+        assert_eq!(read_time(nonsense), None, "{nonsense}");
+    }
+}
+
+#[test]
+fn settings_survive_being_saved() {
+    let look = Look {
+        width: 1080,
+        screens: 9,
+        icon_size: 48,
+        corner_radius: 20,
+        label_case: Case::Upper,
+        label_style: [false, true, true],
+        number_style: [true, true, false],
+        font: "Comic Sans MS".to_owned(),
+        label_color: [1, 2, 255],
+        number_color: [3, 4, 5],
+        accent_color: [6, 7, 8],
+        background_color: [9, 10, 11],
+        label_size: 21,
+        number_size: 43,
+        shown: [true, false, true, false],
+        bests: [false, true, false, true],
+        ..Look::default()
+    };
+    let config = Config {
+        camera: "Cam Link 4K".to_owned(),
+        area: Area::parse("250,0,500,1000"),
+        ffmpeg: Some("C:/Tools/ffmpeg.exe".into()),
+        personal_best: Some("F:/Videos/a=b.mkv".into()),
+        against: Against::Attempt(74),
+        bests: [Some(1320), None, None, Some(2986)],
+        game_bests: Some([1352, 1590, 2942, 2972]),
+        look,
+        set_up: true,
+    };
+    assert_eq!(Config::read(&config.write()), config);
+}
+
+#[test]
+fn a_shared_theme_cannot_carry_code() {
+    let nasty =
+        "font=x\"});alert(1);//\nlabel-color=#12345g\naccent-color=red;}\nwidth=999999999\nheight=-5\nnumber-size=1\nother=1";
+    assert_eq!(Config::read(nasty).look, Look { width: 1920, number_size: 8, ..Look::default() });
+    let sneaky = Look { font: "x\"});alert(1);//".to_owned(), ..Look::default() };
+    assert!(!sneaky.script().contains("alert"));
+}
+
+#[test]
+fn colors_with_odd_letters_are_refused() {
+    assert_eq!(Config::read("label-color=#ééé").look, Look::default());
+    assert_eq!(Config::read("label-color=#+1+1+1").look, Look::default());
+}
+
+#[test]
+fn reports_and_commands_are_read_back() {
+    let counts = Counts { attempts: 12, failed: 11, finished: 1, best: Some(2986), played_seconds: 226 };
+    let report = Report { status: Status::Counting, paused: true, counts };
+    assert_eq!(Report::read(&report.line()), Some(report));
+    assert_eq!(Report::read("report,9,0,0,0,0,0"), None);
+    assert_eq!(Report::read("report,1,0"), None);
+    assert_eq!(Command::read("nonsense"), None);
+    let mut tally = Tally::default();
+    for word in ["add,0,", "add,0,", "remove,0,", "add,1,", "pause"] {
+        Command::read(word).unwrap().apply(&mut tally);
+    }
+    assert_eq!((tally.counts().failed, tally.counts().finished, tally.paused()), (1, 1, true));
+    for command in [
+        Command::Remove(Outcome::Finished, Some(2986)),
+        Command::Add(Outcome::Failed, None),
+        Command::StartOver,
+        Command::Compare(Some(74)),
+        Command::Compare(None),
+    ] {
+        assert_eq!(Command::read(&command.line()), Some(command));
+    }
+    assert_eq!(Command::read("remove,2,"), None);
+}
+
+#[test]
+fn the_first_overlay_fits_its_numbers() {
+    let look = Look::default();
+    assert_eq!(look.clone().fitted(false), look);
+    assert!(look.best_height(true) > look.height);
+}
+
+#[test]
+fn a_wide_overlay_shows_more_of_the_level() {
+    let fitted = |width, screens| Look { width, screens, ..Look::default() }.fitted(true);
+    for (look, screens) in [(fitted(300, 0), 2), (fitted(1080, 0), 8), (fitted(1080, 14), 14)] {
+        assert_eq!(look.screens(), screens);
+        let across = look.width as f32 / (look.map_scale(184.0) * 256.0);
+        assert!((across - screens as f32).abs() < 0.1, "{across} screens across instead of {screens}");
+    }
+}

@@ -1,0 +1,234 @@
+use std::io::{self, Read};
+use std::path::Path;
+use std::process::{Child, Stdio};
+
+use eframe::egui::{self, Color32, ColorImage, RichText, Sense, Stroke, TextureHandle, TextureOptions, Ui, pos2, vec2};
+use ninji_tracker::config::Against;
+use ninji_tracker::icons::{self, IMAGE_KINDS, Icon};
+use ninji_tracker::level::{Level, SCREEN, Section};
+use ninji_tracker::overlay::{LEVEL, remove_level};
+use ninji_tracker::recording::background;
+use ninji_tracker::timer::clock;
+
+use crate::Window;
+use crate::theme::{ACCENT, BUTTON, CONTROL, INK, QUIET, SUNKEN, WHOLE, display, location, row_button, section, title};
+
+const LONGEST_REASON: u64 = 500;
+const TILE: f32 = 56.0;
+
+pub struct Study(Child);
+
+impl Study {
+    fn start(program: &Path, ffmpeg: &Path, video: &Path, folder: &Path) -> io::Result<Self> {
+        let mut command = background(program);
+        command.arg("study").arg(ffmpeg).arg(video).arg(folder);
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map(Self)
+    }
+}
+
+impl Drop for Study {
+    fn drop(&mut self) {
+        drop(self.0.kill());
+        drop(self.0.wait());
+    }
+}
+
+pub struct KnownLevel {
+    pub recorded: Level,
+    pub level: Level,
+    pub pictures: Vec<TextureHandle>,
+}
+
+impl KnownLevel {
+    pub fn load(folder: &Path, context: &egui::Context) -> Option<Self> {
+        let level = Level::load(&folder.join(LEVEL))?;
+        let picture = |(number, section): (usize, &Section)| {
+            let image = ColorImage::from_rgb([section.width, section.height], section.colors.as_flattened());
+            context.load_texture(format!("level-{number}"), image, TextureOptions::LINEAR)
+        };
+        let pictures = level.sections.iter().enumerate().map(picture).collect();
+        Some(Self { recorded: level.run(), level, pictures })
+    }
+}
+
+fn icon_texture(folder: &Path, icon: &Icon, context: &egui::Context) -> Option<TextureHandle> {
+    let image = ColorImage::from_rgba_unmultiplied([icons::SIZE; 2], &icon.pixels(folder)?);
+    Some(context.load_texture(icon.name(), image, TextureOptions::LINEAR))
+}
+
+fn section_map(ui: &mut Ui, known: &KnownLevel, index: usize) {
+    let (section, picture) = (&known.level.sections[index], &known.pictures[index]);
+    let widest = known.level.sections.iter().map(|section| section.width).max().unwrap_or(1);
+    let scale = ui.available_width() / widest as f32;
+    let (rect, _) = ui.allocate_exact_size(vec2(section.width as f32, section.height as f32) * scale, Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.image(picture.id(), rect, WHOLE, Color32::WHITE);
+    for screen in 0..=(section.width as i32 / SCREEN) {
+        let x = rect.left() + (screen * SCREEN) as f32 * scale;
+        painter.vline(x, rect.y_range(), Stroke::new(1.0, Color32::from_white_alpha(90)));
+        painter.text(pos2(x + 5.0, rect.top() + 2.0), egui::Align2::LEFT_TOP, screen + 1, display(13.0), INK);
+    }
+    let points = section.path.iter().filter_map(|step| step.mario);
+    let line = points.map(|(x, y)| rect.min + vec2(x as f32, y as f32) * scale).collect();
+    painter.line(line, Stroke::new(2.0, ACCENT));
+}
+
+impl Window {
+    pub fn compare(&mut self, ui: &mut Ui) {
+        title(ui, "Compare");
+        ui.add_space(14.0);
+        self.choose_comparison(ui);
+        if self.study.is_some() {
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Building the map from your video. This happens once.");
+            });
+        }
+        let mut is_new_level = false;
+        if let Some(known) = &self.level {
+            section(ui, &format!("Finish {}", clock(known.level.total)));
+            for index in 0..known.level.sections.len() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(format!("Section {}", index + 1)).color(QUIET));
+                section_map(ui, known, index);
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                is_new_level = ui.button("Start New Level").clicked();
+                ui.label(RichText::new("Clears this map. Your next finish or recording makes the new one.").color(QUIET));
+            });
+        }
+        if is_new_level {
+            self.start_new_level(ui.ctx());
+        }
+        for (runner, name) in ["Your Icon", "Comparison Icon"].into_iter().enumerate() {
+            section(ui, name);
+            self.choose_icon(ui, runner);
+        }
+        ui.add_space(20.0);
+    }
+
+    pub fn choose_recording(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let chosen = self.config.personal_best.as_ref().map(|path| path.display().to_string());
+            let buttons = if chosen.is_some() { 2.0 } else { 1.0 };
+            location(ui, chosen.as_deref(), "No Recording", buttons * (BUTTON + 10.0));
+            if row_button(ui, "Browse")
+                && let Some(path) = rfd::FileDialog::new().add_filter("Video", &["mkv", "mp4"]).pick_file()
+            {
+                self.config.personal_best = Some(path);
+                self.config.against = Against::Recording;
+                self.forget_level(ui.ctx());
+                self.start_study();
+            }
+            if chosen.is_some() && row_button(ui, "Remove") {
+                self.start_new_level(ui.ctx());
+            }
+        });
+    }
+
+    fn start_new_level(&mut self, context: &egui::Context) {
+        self.config.personal_best = None;
+        self.forget_level(context);
+        let look = &mut self.config.look;
+        if look.height == look.best_height(true) {
+            look.height = look.best_height(false);
+        }
+    }
+
+    fn choose_icon(&mut self, ui: &mut Ui, runner: usize) {
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            for (icon, picture) in &self.icons {
+                let selected = self.config.look.icons[runner] == *icon;
+                let (rect, response) = ui.allocate_exact_size(vec2(TILE, TILE), Sense::click());
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, icon.name()));
+                let lit = selected || response.hovered();
+                ui.painter().rect_filled(rect, 6.0, if lit { CONTROL } else { SUNKEN });
+                if selected || response.has_focus() {
+                    ui.painter().rect_stroke(rect, 6.0, Stroke::new(2.0, ACCENT), egui::StrokeKind::Inside);
+                }
+                match picture {
+                    Some(picture) => {
+                        ui.painter().image(picture.id(), rect.shrink(9.0), WHOLE, Color32::WHITE);
+                    }
+                    None => {
+                        ui.painter().circle_filled(rect.center(), 9.0, INK);
+                    }
+                }
+                if response.on_hover_text(icon.name()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    chosen = Some(icon.clone());
+                }
+            }
+        });
+        if ui.push_id(runner, |ui| ui.button("Upload Image").clicked()).inner
+            && let Some(ffmpeg) = &self.ffmpeg
+            && let Some(image) = rfd::FileDialog::new().add_filter("Image", &IMAGE_KINDS).pick_file()
+        {
+            match icons::import(ffmpeg, &image, &self.folder) {
+                Ok(icon) => {
+                    self.load_icons(ui.ctx());
+                    self.saved = None;
+                    chosen = Some(icon);
+                }
+                Err(error) => self.problem = Some(format!("That image could not be used: {error}")),
+            }
+        }
+        if let Some(icon) = chosen {
+            self.config.look.icons[runner] = icon;
+        }
+    }
+
+    pub fn load_icons(&mut self, context: &egui::Context) {
+        let library = icons::library(&self.folder);
+        for (icon, default) in self.config.look.icons.iter_mut().zip(Icon::defaults()) {
+            if !library.contains(icon) {
+                *icon = default;
+            }
+        }
+        self.icons = library.into_iter().map(|icon| (icon.clone(), icon_texture(&self.folder, &icon, context))).collect();
+    }
+
+    fn forget_level(&mut self, context: &egui::Context) {
+        self.study = None;
+        self.level = None;
+        self.spot = None;
+        self.line.clear();
+        self.runs.clear();
+        self.problem = None;
+        self.restart(context);
+        remove_level(&self.folder);
+    }
+
+    pub fn start_study(&mut self) {
+        let (Some(ffmpeg), Some(video)) = (&self.ffmpeg, &self.config.personal_best) else {
+            return;
+        };
+        match Study::start(&self.program, ffmpeg, video, &self.folder) {
+            Ok(study) => self.study = Some(study),
+            Err(error) => self.problem = Some(format!("The recording could not be opened: {error}")),
+        }
+    }
+
+    pub fn check_study(&mut self, context: &egui::Context) {
+        let Some(Ok(Some(ended))) = self.study.as_mut().map(|study| study.0.try_wait()) else {
+            return;
+        };
+        let mut reason = String::new();
+        if let Some(output) = self.study.take().and_then(|mut study| study.0.stdout.take()) {
+            drop(output.take(LONGEST_REASON).read_to_string(&mut reason));
+        }
+        self.level = KnownLevel::load(&self.folder, context).filter(|_| ended.success());
+        if self.level.is_none() {
+            let reason = reason.trim();
+            self.problem = Some(if reason.is_empty() { "That recording could not be read." } else { reason }.to_owned());
+            return;
+        }
+        let look = &mut self.config.look;
+        look.height = look.height.max(look.best_height(true));
+        self.find_runs();
+        self.restart(context);
+    }
+}
