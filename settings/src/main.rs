@@ -185,7 +185,7 @@ impl Window {
         }
     }
 
-    fn bests(&self) -> Bests {
+    pub fn bests(&self) -> Bests {
         self.records.shown(self.known_bests())
     }
 

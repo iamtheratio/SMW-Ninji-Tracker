@@ -17,9 +17,14 @@ fn fastest(runs: &[(i64, u32)]) -> Option<i64> {
     runs.iter().min_by_key(|&&(attempt, time)| (time, -attempt)).map(|&(attempt, _)| attempt)
 }
 
-fn choose(against: Against, has_recording: bool, runs: &[(i64, u32)]) -> Option<i64> {
+fn holds_best(runs: &[(i64, u32)], best: Option<u32>) -> bool {
+    runs.iter().any(|&(_, time)| best.is_none_or(|best| time <= best))
+}
+
+fn choose(against: Against, has_recording: bool, runs: &[(i64, u32)], best: Option<u32>) -> Option<i64> {
     match against {
         Against::Recording if has_recording => None,
+        Against::LatestBest if has_recording && !holds_best(runs, best) => None,
         Against::Attempt(attempt) if runs.iter().any(|&(run, _)| run == attempt) => Some(attempt),
         _ => fastest(runs),
     }
@@ -74,7 +79,20 @@ impl Window {
     }
 
     pub fn chosen_run(&self) -> Option<i64> {
-        choose(self.config.against, self.config.personal_best.is_some(), &self.runs)
+        choose(self.config.against, self.config.personal_best.is_some(), &self.runs, self.full_run_best())
+    }
+
+    fn full_run_best(&self) -> Option<u32> {
+        self.bests()[3]
+    }
+
+    fn describe_best(&self) -> String {
+        let chosen = self.chosen_run().and_then(|run| self.attempts.iter().find(|attempt| attempt.id == run));
+        let raced = chosen.map_or_else(|| "your recording".to_owned(), describe);
+        match self.full_run_best().filter(|&best| !holds_best(&self.runs, Some(best))) {
+            Some(best) => format!("Your {} PB has no saved run, so you're racing {raced} until you beat it.", clock(best)),
+            None => raced,
+        }
     }
 
     pub fn keep_comparison(&mut self) {
@@ -108,6 +126,10 @@ impl Window {
             self.choose_recording(ui);
             return;
         }
+        if self.config.against == Against::LatestBest && (self.config.personal_best.is_some() || !self.runs.is_empty()) {
+            note(ui, &self.describe_best());
+            return;
+        }
         if self.runs.is_empty() {
             note(ui, "Finish a run to compare against it. Each finish from now on is saved.");
             return;
@@ -115,10 +137,6 @@ impl Window {
         let finished = |id: i64| self.attempts.iter().find(|attempt| attempt.id == id);
         let shown = self.chosen_run().and_then(finished).map(describe).unwrap_or_default();
         let against = &mut self.config.against;
-        if *against == Against::LatestBest {
-            note(ui, &shown);
-            return;
-        }
         egui::ComboBox::from_id_salt("against").width(320.0).selected_text(shown).show_ui(ui, |ui| {
             for attempt in self.runs.iter().rev().filter_map(|&(run, _)| finished(run)) {
                 ui.selectable_value(against, Against::Attempt(attempt.id), describe(attempt));
@@ -134,11 +152,14 @@ mod tests {
     #[test]
     fn a_choice_always_leads_to_a_run_that_exists() {
         let runs = [(4, 3154), (9, 2986), (12, 2986), (20, 3374)];
-        assert_eq!(choose(Against::Recording, true, &runs), None);
-        assert_eq!(choose(Against::Recording, false, &runs), Some(12));
-        assert_eq!(choose(Against::LatestBest, true, &runs), Some(12));
-        assert_eq!(choose(Against::Attempt(4), true, &runs), Some(4));
-        assert_eq!(choose(Against::Attempt(5), true, &runs), Some(12));
-        assert_eq!(choose(Against::LatestBest, true, &[]), None);
+        assert_eq!(choose(Against::Recording, true, &runs, Some(2986)), None);
+        assert_eq!(choose(Against::Recording, false, &runs, Some(2986)), Some(12));
+        assert_eq!(choose(Against::LatestBest, true, &runs, Some(2986)), Some(12));
+        assert_eq!(choose(Against::LatestBest, true, &runs, None), Some(12));
+        assert_eq!(choose(Against::LatestBest, true, &runs, Some(2972)), None);
+        assert_eq!(choose(Against::LatestBest, false, &runs, Some(2972)), Some(12));
+        assert_eq!(choose(Against::Attempt(4), true, &runs, Some(2972)), Some(4));
+        assert_eq!(choose(Against::Attempt(5), true, &runs, Some(2972)), Some(12));
+        assert_eq!(choose(Against::LatestBest, true, &[], Some(2972)), None);
     }
 }

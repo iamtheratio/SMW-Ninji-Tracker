@@ -36,7 +36,7 @@ Side Panel fits a narrow column. Wide Strip fits across a vertical stream. You c
 Open the **Compare** page and choose who you're up against:
 
 - **Recording**: an `.mkv` or `.mp4` of any full run. Yours, or the world record.
-- **Latest PB**: the fastest finish the tracker has saved.
+- **Latest PB**: the run behind the Full Run PB on your overlay. If you set that PB before using the tracker, you race your recording until you beat it.
 - **Another Finished Run**: any finish the tracker followed from start to goal. You can also press Compare next to it on the Attempts page.
 
 The overlay then shows both icons on a map of the level, with your gap in seconds. Green means you're ahead.
@@ -59,7 +59,7 @@ Miscounted? Remove the attempt, or press Add Missed. Practicing? Press Pause Cou
 ## Known limits
 
 - I've tested it on Windows 11, on Season 8 Level 1, at 60 fps. Other levels and 30 fps video are untested.
-- I tested window capture with recorded gameplay in a stand-in window, and haven't tried each emulator yet.
+- Snes9x 1.60 is the one emulator I've played on so far. The others are untested.
 - It needs the Ninji clock on screen. A webcam or alert covering the clock stops the count.
 - It can't tell a death from a reset, so it counts them together.
 
