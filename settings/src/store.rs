@@ -21,17 +21,18 @@ const TABLES: &str = "
         screen INTEGER,
         removed INTEGER NOT NULL DEFAULT 0,
         day TEXT,
-        part_one INTEGER
+        part_one INTEGER,
+        source TEXT
     );";
 const BESTS: &str = "
     SELECT min(part_one), min(CASE WHEN finished THEN time - part_one END), min(CASE WHEN finished THEN time END)
     FROM attempts WHERE removed = 0";
 const ATTEMPTS: &str = "
     SELECT id, session, coalesce(strftime('%Y-%m-%d %H:%M:%S', ended_at - minutes_behind_utc * 60, 'unixepoch'), day), finished, time,
-        section, screen
+        section, screen, source
     FROM attempts WHERE removed = 0 ORDER BY id";
 
-pub const COLUMNS: [&str; 8] = ["Attempt", "Session", "Date", "Result", "Timer", "Frames", "Section", "Screen"];
+pub const COLUMNS: [&str; 9] = ["Attempt", "Session", "Date", "Result", "Timer", "Frames", "Section", "Screen", "Played On"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempt {
@@ -41,6 +42,7 @@ pub struct Attempt {
     pub outcome: Outcome,
     pub time: Option<u32>,
     pub reached: Option<Reached>,
+    pub source: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +67,8 @@ fn read(row: &Row) -> Result<Attempt> {
     let outcome = if row.get(3)? { Outcome::Finished } else { Outcome::Failed };
     let (section, screen): (Option<u32>, Option<u32>) = (row.get(5)?, row.get(6)?);
     let reached = section.zip(screen).map(|(section, screen)| Reached { section, screen });
-    Ok(Attempt { id: row.get(0)?, session: row.get(1)?, date: row.get(2)?, outcome, time: row.get(4)?, reached })
+    let (id, session, date, time, source) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(4)?, row.get(7)?);
+    Ok(Attempt { id, session, date, outcome, time, reached, source })
 }
 
 pub struct Store {
@@ -96,6 +99,7 @@ impl Store {
         for (name, added) in [
             ("day", "ALTER TABLE attempts ADD COLUMN day TEXT"),
             ("part_one", "ALTER TABLE attempts ADD COLUMN part_one INTEGER"),
+            ("source", "ALTER TABLE attempts ADD COLUMN source TEXT"),
         ] {
             let has_column = "SELECT count(*) FROM pragma_table_info('attempts') WHERE name = ?1";
             if connection.query_row(has_column, [name], |row| row.get::<_, i64>(0))? == 0 {
@@ -124,14 +128,14 @@ impl Store {
         Ok(())
     }
 
-    pub fn add(&self, ended: Ended, ended_at: Option<i64>) -> Result<i64> {
+    pub fn add(&self, ended: Ended, ended_at: Option<i64>, source: Option<&str>) -> Result<i64> {
         let Ended { outcome, time, part_one, reached } = ended;
         let finished = outcome == Outcome::Finished;
         let (section, screen) = reached.map(|reached| (reached.section, reached.screen)).unzip();
         self.connection.execute(
-            "INSERT INTO attempts (session, ended_at, minutes_behind_utc, finished, time, section, screen, part_one)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![self.session, ended_at, self.minutes_behind_utc, finished, time, section, screen, part_one],
+            "INSERT INTO attempts (session, ended_at, minutes_behind_utc, finished, time, section, screen, part_one, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![self.session, ended_at, self.minutes_behind_utc, finished, time, section, screen, part_one, source],
         )?;
         Ok(self.connection.last_insert_rowid())
     }
@@ -140,7 +144,7 @@ impl Store {
         self.connection.execute_batch("BEGIN")?;
         for ending in endings {
             let Ending { outcome, time, part_one, .. } = *ending;
-            self.add(Ended { outcome, time: Some(time), part_one, reached: None }, None)?;
+            self.add(Ended { outcome, time: Some(time), part_one, reached: None }, None, None)?;
         }
         self.connection.execute_batch("COMMIT")
     }
@@ -167,7 +171,11 @@ impl Store {
     }
 }
 
-fn row(attempt: &Attempt, empty: &str) -> [String; 8] {
+fn quoted(text: &str) -> String {
+    if text.contains([',', '"']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text.to_owned() }
+}
+
+fn row(attempt: &Attempt, empty: &str) -> [String; 9] {
     let or_empty = |value: Option<String>| value.unwrap_or_else(|| empty.to_owned());
     [
         attempt.id.to_string(),
@@ -178,6 +186,7 @@ fn row(attempt: &Attempt, empty: &str) -> [String; 8] {
         or_empty(frames(attempt.time).map(|frames| frames.to_string())),
         or_empty(attempt.reached.map(|reached| reached.section.to_string())),
         or_empty(attempt.reached.map(|reached| reached.screen.to_string())),
+        or_empty(attempt.source.clone()),
     ]
 }
 
@@ -187,13 +196,13 @@ pub fn export(attempts: &[&Attempt], format: Format) -> String {
         Format::Csv => {
             text += &(COLUMNS.join(",") + "\r\n");
             for attempt in attempts {
-                text += &(row(attempt, "").join(",") + "\r\n");
+                text += &(row(attempt, "").map(|cell| quoted(&cell)).join(",") + "\r\n");
             }
         }
         Format::Text => {
-            let line = |cells: [&str; 8]| {
-                let [attempt, session, date, result, timer, frames, section, screen] = cells;
-                format!("{attempt:<9}{session:<9}{date:<21}{result:<16}{timer:<9}{frames:<9}{section:<9}{screen}\r\n")
+            let line = |cells: [&str; 9]| {
+                let [attempt, session, date, result, timer, frames, section, screen, source] = cells;
+                format!("{attempt:<9}{session:<9}{date:<21}{result:<16}{timer:<9}{frames:<9}{section:<9}{screen:<9}{source}\r\n")
             };
             text += &line(COLUMNS);
             for attempt in attempts {
@@ -209,11 +218,13 @@ pub fn export(attempts: &[&Attempt], format: Format) -> String {
 }
 
 fn object(attempt: &Attempt) -> String {
-    let [id, session, date, result, timer, frames, section, screen] = row(attempt, "null");
+    let [id, session, date, result, timer, frames, section, screen, _] = row(attempt, "null");
     let date = if attempt.date.is_some() { format!("\"{date}\"") } else { date };
+    let written = |source: &String| format!("\"{}\"", source.replace('\\', "\\\\").replace('"', "\\\""));
+    let source = attempt.source.as_ref().map_or_else(|| "null".to_owned(), written);
     format!(
         "  {{\"attempt\": {id}, \"session\": {session}, \"date\": {date}, \"result\": \"{result}\", \"timer\": {timer}, \"frames\": {frames}, \
-         \"section\": {section}, \"screen\": {screen}}}"
+         \"section\": {section}, \"screen\": {screen}, \"playedOn\": {source}}}"
     )
 }
 
@@ -236,11 +247,12 @@ mod tests {
         store.import([Ending { outcome: Outcome::Finished, frame: 5, time: 2986, part_one: None }].iter()).unwrap();
         store.start_session().unwrap();
         let reached = Some(Reached { section: 1, screen: 6 });
-        store.add(Ended { reached, ..ended(Outcome::Failed, 104, None) }, Some(1_798_300_000)).unwrap();
+        store.add(Ended { reached, ..ended(Outcome::Failed, 104, None) }, Some(1_798_300_000), Some("Snes9x")).unwrap();
         let attempts = store.attempts().unwrap();
         assert_eq!(attempts.iter().map(|attempt| attempt.session).collect::<Vec<_>>(), [1, 2]);
         assert_eq!((attempts[0].date.clone(), attempts[0].time), (None, Some(2986)));
         assert_eq!(attempts[1].date.as_deref(), Some("2026-12-26 10:46:40"));
+        assert_eq!((attempts[0].source.clone(), attempts[1].source.as_deref()), (None, Some("Snes9x")));
         assert_eq!((attempts[0].reached, attempts[1].reached), (None, Some(Reached { section: 1, screen: 6 })));
     }
 
@@ -254,12 +266,12 @@ mod tests {
     #[test]
     fn older_attempts_get_the_day_they_were_saved() {
         let connection = Connection::open_in_memory().unwrap();
-        let older = TABLES.replace("DEFAULT 0,\n        day TEXT,\n        part_one INTEGER", "DEFAULT 0");
+        let older = TABLES.replace("DEFAULT 0,\n        day TEXT,\n        part_one INTEGER,\n        source TEXT", "DEFAULT 0");
         assert_ne!(older, TABLES);
         connection.execute_batch(&older).unwrap();
         let store = Store::prepare(connection, 300).unwrap();
-        store.add(ended(Outcome::Failed, 104, None), None).unwrap();
-        store.add(ended(Outcome::Failed, 104, None), Some(1_798_300_000)).unwrap();
+        store.add(ended(Outcome::Failed, 104, None), None, None).unwrap();
+        store.add(ended(Outcome::Failed, 104, None), Some(1_798_300_000), None).unwrap();
         store.fill_days(1_798_300_000).unwrap();
         store.fill_days(1_800_000_000).unwrap();
         let dates: Vec<_> = store.attempts().unwrap().into_iter().filter_map(|attempt| attempt.date).collect();
@@ -270,11 +282,11 @@ mod tests {
     fn finds_the_best_part_times_and_the_best_run() {
         let store = store();
         assert_eq!(store.bests().unwrap(), [None; 4]);
-        store.add(ended(Outcome::Finished, 2900, None), None).unwrap();
+        store.add(ended(Outcome::Finished, 2900, None), None, None).unwrap();
         assert_eq!(store.bests().unwrap(), [None, None, None, Some(2900)]);
-        store.add(ended(Outcome::Finished, 3374, Some(1386)), None).unwrap();
-        store.add(ended(Outcome::Finished, 3154, Some(1370)), None).unwrap();
-        store.add(ended(Outcome::Failed, 1500, Some(1300)), None).unwrap();
+        store.add(ended(Outcome::Finished, 3374, Some(1386)), None, None).unwrap();
+        store.add(ended(Outcome::Finished, 3154, Some(1370)), None, None).unwrap();
+        store.add(ended(Outcome::Failed, 1500, Some(1300)), None, None).unwrap();
         assert_eq!(store.bests().unwrap(), [Some(1300), Some(1784), None, Some(2900)]);
         store.set_removed(4, true).unwrap();
         assert_eq!(store.bests().unwrap(), [Some(1370), Some(1784), None, Some(2900)]);
@@ -283,7 +295,7 @@ mod tests {
     #[test]
     fn a_removed_attempt_can_come_back() {
         let store = store();
-        store.add(ended(Outcome::Failed, 104, None), None).unwrap();
+        store.add(ended(Outcome::Failed, 104, None), None, None).unwrap();
         store.set_removed(1, true).unwrap();
         assert!(store.attempts().unwrap().is_empty());
         store.set_removed(1, false).unwrap();
@@ -293,15 +305,26 @@ mod tests {
     #[test]
     fn exports_every_format() {
         let reached = Some(Reached { section: 2, screen: 9 });
-        let attempt = Attempt { id: 7, session: 2, date: None, outcome: Outcome::Finished, time: Some(2986), reached };
+        let attempt = Attempt {
+            id: 7,
+            session: 2,
+            date: None,
+            outcome: Outcome::Finished,
+            time: Some(2986),
+            reached,
+            source: Some("Nt, \"Super\"".to_owned()),
+        };
         assert_eq!(
             export(&[&attempt], Format::Csv),
-            "Attempt,Session,Date,Result,Timer,Frames,Section,Screen\r\n7,2,,Finish,29.86,1493,2,9\r\n"
+            "Attempt,Session,Date,Result,Timer,Frames,Section,Screen,Played On\r\n7,2,,Finish,29.86,1493,2,9,\"Nt, \"\"Super\"\"\"\r\n"
         );
-        assert!(export(&[&attempt], Format::Text).contains("Unknown              Finish          29.86    1493     2        9"));
+        assert!(
+            export(&[&attempt], Format::Text)
+                .contains("Unknown              Finish          29.86    1493     2        9        Nt")
+        );
         let json = export(&[&attempt], Format::Json);
         assert!(json.contains(
-            "\"date\": null, \"result\": \"Finish\", \"timer\": 29.86, \"frames\": 1493, \"section\": 2, \"screen\": 9}"
+            "\"date\": null, \"result\": \"Finish\", \"timer\": 29.86, \"frames\": 1493, \"section\": 2, \"screen\": 9, \"playedOn\": \"Nt, \\\"Super\\\"\"}"
         ));
         assert_eq!(export(&[], Format::Json), "[\n\n]\n");
     }

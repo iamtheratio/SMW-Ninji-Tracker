@@ -34,6 +34,14 @@ pub fn label(source: &str) -> &str {
     program(source).and_then(title).unwrap_or(source)
 }
 
+pub fn played_on(source: &str) -> &str {
+    match program(source).and_then(title) {
+        Some(emulator) => emulator,
+        None if source.to_lowercase().contains("virtual") => "Virtual Camera",
+        None => "Capture Card",
+    }
+}
+
 pub(crate) fn window_options(program: &str) -> Vec<OsString> {
     let name = program.replace('.', "[.]");
     let window = format!("gfxcapture=window_exe='(?i)^{name}[.]exe$':window_class='{NOT_A_DIALOG}'");
@@ -64,7 +72,7 @@ pub fn can_capture(ffmpeg: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{label, open_emulators, program};
+    use super::{label, open_emulators, played_on, program};
 
     #[test]
     fn lists_each_open_emulator_once() {
@@ -73,6 +81,12 @@ mod tests {
         assert_eq!(found, ["app:Mesen", "app:snes9x-x64"]);
         assert_eq!(found.iter().map(|source| label(source)).collect::<Vec<_>>(), ["Mesen", "Snes9x"]);
         assert_eq!(label("OBS Virtual Camera"), "OBS Virtual Camera");
+    }
+
+    #[test]
+    fn an_attempt_knows_what_it_was_played_on() {
+        let sources = ["Game Capture 4K60 Pro MK.2", "OBS Virtual Camera", "app:snes9x-x64"];
+        assert_eq!(sources.map(played_on), ["Capture Card", "Virtual Camera", "Snes9x"]);
     }
 
     #[test]

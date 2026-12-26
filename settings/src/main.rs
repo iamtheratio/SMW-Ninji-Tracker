@@ -29,7 +29,7 @@ use ninji_tracker::attempts::Outcome;
 use ninji_tracker::bests::{self, Bests, Records};
 use ninji_tracker::config::{Config, find_ffmpeg};
 use ninji_tracker::control::{Command, Ended, Message, Report, Status};
-use ninji_tracker::emulator::{can_capture, emulators, label};
+use ninji_tracker::emulator::{can_capture, emulators, label, played_on};
 use ninji_tracker::icons::Icon;
 use ninji_tracker::overlay::{SESSION, write_bests, write_icons, write_look};
 use ninji_tracker::progress::Spot;
@@ -204,7 +204,7 @@ impl Window {
         let finish = ended.time.filter(|_| ended.outcome == Outcome::Finished);
         let beaten = self.records.ended(ended.part_one, finish, self.known_bests());
         self.config.game_bests = self.config.game_bests.map(|times| bests::absorb(times, beaten));
-        let added = self.store.as_ref().map(|store| store.add(ended, unix_seconds(at)));
+        let added = self.store.as_ref().map(|store| store.add(ended, unix_seconds(at), Some(played_on(&self.config.camera))));
         self.load_attempts();
         match added {
             Some(Ok(attempt)) if finish.is_some() => self.keep_run(attempt, finish),
@@ -469,7 +469,7 @@ fn main() -> eframe::Result {
         rfd::MessageDialog::new().set_title("SMW Ninji Tracker").set_description("Ninji Tracker is already open.").show();
         return Ok(());
     };
-    let viewport = egui::ViewportBuilder::default().with_inner_size([1180.0, 860.0]).with_min_inner_size([1170.0, 560.0]);
+    let viewport = egui::ViewportBuilder::default().with_inner_size([1220.0, 860.0]).with_min_inner_size([1200.0, 560.0]);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native(
         "SMW Ninji Tracker",

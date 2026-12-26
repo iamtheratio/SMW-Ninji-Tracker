@@ -45,7 +45,7 @@ You don't need a recording to get a map. Finish one run and the tracker draws th
 
 ## Look back at your attempts
 
-The **Attempts** page lists each run with its time, frames, and the section and screen where it ended. Export it as text, CSV or JSON.
+The **Attempts** page lists each run with its time, frames, the section and screen where it ended, and whether you played on a capture card or which emulator. Export it as text, CSV or JSON.
 
 Miscounted? Remove the attempt, or press Add Missed. Practicing? Press Pause Counting on the Live page.
 

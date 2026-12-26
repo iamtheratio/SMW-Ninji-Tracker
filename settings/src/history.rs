@@ -12,7 +12,7 @@ use crate::store::{self, Attempt, Format};
 use crate::theme::{ACCENT, INK, QUIET, SUNKEN, action_button, choice, main_button, note, section, title, trash_button};
 
 const ROW: f32 = 36.0;
-const WIDTHS: [f32; 8] = [72.0, 72.0, 170.0, 130.0, 68.0, 70.0, 70.0, 60.0];
+const WIDTHS: [f32; 9] = [68.0, 66.0, 162.0, 120.0, 64.0, 64.0, 64.0, 60.0, 110.0];
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Filter {
@@ -20,7 +20,7 @@ pub struct Filter {
     this_session: bool,
 }
 
-fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 8], action: impl FnOnce(&mut Ui)) {
+fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 9], action: impl FnOnce(&mut Ui)) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), egui::Sense::hover());
     if shaded {
         ui.painter().rect_filled(rect, 4.0, ui.visuals().faint_bg_color);
@@ -31,7 +31,7 @@ fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 8], action: impl FnOnce(&m
     for (text, width) in texts.into_iter().zip(WIDTHS) {
         inside.allocate_ui_with_layout(vec2(width, ROW), Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_width(width);
-            ui.label(text);
+            ui.add(egui::Label::new(text).truncate());
         });
     }
     inside.with_layout(Layout::right_to_left(Align::Center), action);
@@ -124,6 +124,7 @@ impl Window {
                     quiet(store::frames(attempt.time).map_or_else(unknown, |frames| frames.to_string())),
                     quiet(attempt.reached.map_or_else(|| "-".to_owned(), |reached| reached.section.to_string())),
                     quiet(attempt.reached.map_or_else(|| "-".to_owned(), |reached| reached.screen.to_string())),
+                    quiet(attempt.source.clone().unwrap_or_else(|| "-".to_owned())),
                 ];
                 cells(ui, index % 2 == 1, texts, |ui| {
                     ui.add_space(12.0);

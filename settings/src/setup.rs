@@ -60,11 +60,11 @@ impl Window {
     }
 
     fn choose_camera(&mut self, ui: &mut Ui) {
-        let before = self.config.camera.clone();
+        let mut camera = self.config.camera.clone();
         let list =
             egui::ComboBox::from_id_salt("camera").width(320.0).selected_text(label(&self.config.camera)).show_ui(ui, |ui| {
-                for camera in &self.cameras {
-                    ui.selectable_value(&mut self.config.camera, camera.clone(), label(camera));
+                for found in &self.cameras {
+                    ui.selectable_value(&mut camera, found.clone(), label(found));
                 }
             });
         if list.inner.is_some() {
@@ -73,7 +73,9 @@ impl Window {
         if self.needs_newer_ffmpeg && emulator::program(&self.config.camera).is_some() {
             note(ui, "Your FFmpeg is too old to read an emulator. Get version 8.1 or newer, then pick it above.");
         }
-        if before != self.config.camera {
+        if camera != self.config.camera {
+            self.receive(ui.ctx());
+            self.config.camera = camera;
             self.use_area(None, ui.ctx());
             self.restart(ui.ctx());
         }
