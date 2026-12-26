@@ -16,7 +16,7 @@ use ninji_tracker::timer::clock;
 
 use crate::Window;
 use crate::map::{self, Run};
-use crate::theme::{self, BUTTON, OVERLAY_FONTS, duration, location, note, row_button, section};
+use crate::theme::{self, BUTTON, OVERLAY_FONTS, duration, location, note, row, row_button, section};
 
 const STAGE: Color32 = theme::SIDEBAR;
 const STAGE_MARGIN: f32 = 20.0;
@@ -191,11 +191,12 @@ impl Window {
             },
         );
         let (rect, painter) = stage(ui, &self.config.look, tallest);
-        let icon = |runner: usize| {
-            let chosen = &self.config.look.icons[runner];
-            self.icons.iter().find(|(icon, _)| icon == chosen).and_then(|(_, picture)| picture.as_ref())
-        };
-        let run = self.level.as_ref().map(|known| Run { known, spot: self.spot, line: &self.line, icons: [icon(0), icon(1)] });
+        let run = self.level.as_ref().map(|known| Run {
+            known,
+            spot: self.spot,
+            line: &self.line,
+            icons: [self.icon(0), self.icon(1)],
+        });
         draw(
             &painter,
             rect.shrink(STAGE_MARGIN),
@@ -265,7 +266,7 @@ impl Window {
     fn size(&mut self, ui: &mut Ui) {
         section(ui, "Size");
         ui.horizontal(|ui| {
-            for (label, width, label_size, number_size) in [("Side Panel", 300, 15, 34), ("Wide Strip", 1080, 26, 60)] {
+            for (label, width, label_size, number_size) in [("Wide Strip", 1080, 26, 60), ("Side Panel", 300, 15, 34)] {
                 if ui.button(label).clicked() {
                     let look = Look { width, label_size, number_size, screens: 0, ..self.config.look.clone() };
                     self.config.look = look.fitted(self.level.is_some());
@@ -336,7 +337,7 @@ impl Window {
     fn personal_bests(&mut self, ui: &mut Ui) {
         section(ui, "Personal Bests");
         note(ui, "These are read from the top left of your game. Type them here if your video hides that corner.");
-        ui.horizontal(|ui| {
+        row(ui, |ui| {
             for (index, label) in BESTS.into_iter().enumerate().filter(|&(index, _)| index != SUM_OF_BEST) {
                 let name = ui.label(label);
                 let tracked = self.tracked_bests[index].map_or_else(|| "--".to_owned(), clock);

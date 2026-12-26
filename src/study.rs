@@ -10,6 +10,7 @@ pub struct Study {
     builders: [Option<Box<Builder>>; 2],
     latest: Option<u32>,
     best: Option<Level>,
+    wanted: Option<u32>,
     furthest: Option<u32>,
     lacks_part_one: bool,
     is_too_long: bool,
@@ -18,6 +19,10 @@ pub struct Study {
 impl Study {
     pub fn new(place: Option<Place>) -> Self {
         Self::with(Watcher::allowing_late_starts(place))
+    }
+
+    pub fn looking_for(place: Option<Place>, wanted: Option<u32>) -> Self {
+        Self { wanted, ..Self::new(place) }
     }
 
     pub fn live(place: Option<Place>) -> Self {
@@ -34,6 +39,7 @@ impl Study {
             builders: [None, None],
             latest: None,
             best: None,
+            wanted: None,
             furthest: None,
             lacks_part_one: false,
             is_too_long: false,
@@ -43,8 +49,9 @@ impl Study {
     pub fn feed(&mut self, gray: &[u8], color: &[u8]) {
         let ending = self.watcher.feed(gray);
         if let Some(ending) = ending {
+            let is_wanted = self.wanted.is_none_or(|wanted| ending.time == wanted);
             let faster = self.best.as_ref().is_none_or(|best| ending.time < best.total);
-            if ending.outcome == Outcome::Finished && faster {
+            if ending.outcome == Outcome::Finished && faster && is_wanted {
                 let sections: Vec<_> = self.builders.iter().flatten().filter_map(|builder| builder.finish()).collect();
                 if sections.len() == 2 {
                     self.best = Some(Level { total: ending.time, sections });
@@ -71,6 +78,14 @@ impl Study {
         let second = timer::split(gray, place, time).is_some();
         let builder = self.builders[usize::from(second)].get_or_insert_default();
         builder.add(time, View::new(color, place));
+    }
+
+    pub fn running(&self) -> Option<u32> {
+        self.watcher.running()
+    }
+
+    pub fn best_time(&self) -> Option<u32> {
+        self.best.as_ref().map(|level| level.total)
     }
 
     pub fn place(&self) -> Option<Place> {

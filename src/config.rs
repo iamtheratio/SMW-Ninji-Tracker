@@ -34,16 +34,22 @@ impl Against {
     }
 }
 
+pub const LONGEST_IGNORED: u32 = 3000;
+pub const PLAYBACK_SPEEDS: [u32; 5] = [25, 50, 75, 100, 200];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub camera: String,
     pub area: Option<Area>,
     pub ffmpeg: Option<PathBuf>,
     pub personal_best: Option<PathBuf>,
+    pub recordings: Option<PathBuf>,
     pub against: Against,
     pub bests: Bests,
     pub game_bests: Option<GameBests>,
     pub look: Look,
+    pub shortest_attempt: u32,
+    pub playback_speed: u32,
     pub set_up: bool,
 }
 
@@ -65,10 +71,13 @@ impl Default for Config {
             area: None,
             ffmpeg: None,
             personal_best: None,
+            recordings: None,
             against: Against::default(),
             bests: [None; 4],
             game_bests: None,
             look: Look::default(),
+            shortest_attempt: 200,
+            playback_speed: 100,
             set_up: false,
         }
     }
@@ -87,8 +96,16 @@ impl Config {
                 "game-area" => config.area = Area::parse(value),
                 "game-bests" => config.game_bests = bests::parse(value),
                 "compare" => config.against = Against::read(value),
+                "shortest-attempt" => {
+                    config.shortest_attempt = value.parse().unwrap_or(config.shortest_attempt).min(LONGEST_IGNORED);
+                }
+                "playback-speed" => {
+                    let speed = value.parse().ok().filter(|speed| PLAYBACK_SPEEDS.contains(speed));
+                    config.playback_speed = speed.unwrap_or(config.playback_speed);
+                }
                 "set-up" => config.set_up = value == "yes",
                 "ffmpeg" => config.ffmpeg = Some(PathBuf::from(value)),
+                "recordings" => config.recordings = Some(PathBuf::from(value)),
                 "personal-best" => config.personal_best = Some(PathBuf::from(value)),
                 _ => {
                     if let Some(index) = BEST_NAMES.iter().position(|&best| best == name) {
@@ -104,12 +121,14 @@ impl Config {
 
     pub fn write(&self) -> String {
         let mut text = format!(
-            "camera={}\nset-up={}\ncompare={}\n",
+            "camera={}\nshortest-attempt={}\nplayback-speed={}\nset-up={}\ncompare={}\n",
             self.camera,
+            self.shortest_attempt,
+            self.playback_speed,
             if self.set_up { "yes" } else { "no" },
             self.against.write()
         );
-        for (name, path) in [("ffmpeg", &self.ffmpeg), ("personal-best", &self.personal_best)] {
+        for (name, path) in [("ffmpeg", &self.ffmpeg), ("personal-best", &self.personal_best), ("recordings", &self.recordings)] {
             if let Some(path) = path.as_deref().and_then(Path::to_str) {
                 text += &format!("{name}={path}\n");
             }

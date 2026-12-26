@@ -199,6 +199,14 @@ pub fn location(ui: &mut Ui, place: Option<&str>, empty: &str, room_for_buttons:
     ui.new_child(inside).add(label);
 }
 
+pub fn row(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    let size = vec2(ui.available_width(), ROW);
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_height(ROW);
+        contents(ui);
+    });
+}
+
 pub fn row_button(ui: &mut Ui, text: &str) -> bool {
     ui.add(egui::Button::new(text).min_size(vec2(BUTTON, ROW))).clicked()
 }

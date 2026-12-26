@@ -1,0 +1,662 @@
+use std::ffi::OsStr;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::rc::Rc;
+use std::sync::mpsc::TryRecvError;
+use std::time::Instant;
+
+use eframe::egui::{self, Align2, Color32, ColorImage, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
+use ninji_tracker::attempts::Outcome;
+use ninji_tracker::config::PLAYBACK_SPEEDS;
+use ninji_tracker::level::{Level, SCREEN};
+use ninji_tracker::overlay::LEVEL;
+use ninji_tracker::recording::{FOOTAGE, Footage, background};
+use ninji_tracker::replay::{RUN, Replay};
+use ninji_tracker::timeline::{FRAMES_PER_SECOND, Timeline, gap_at, gaps};
+use ninji_tracker::timer::{Place, clock};
+
+use crate::Window;
+use crate::compare::{KnownLevel, section_map};
+use crate::map::{color, mark, rival};
+use crate::runs::describe;
+use crate::store::Attempt;
+use crate::theme::{
+    BUTTON, INK, QUIET, SUNKEN, WHOLE, choice, display, location, main_button, note, row, row_button, section, title,
+};
+
+const FOLDER: &str = "watch";
+const LONGEST_ANSWER: u64 = 4096;
+const MOST_SCREENS: i32 = 40;
+const AFTER_THE_END: u32 = 60;
+const LONGEST_TICK: f64 = 0.1;
+const MAP_ICON: f32 = 26.0;
+const BETWEEN: f32 = 16.0;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Kind {
+    #[default]
+    Recording,
+    Attempt,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Start {
+    section: usize,
+    screen: i32,
+}
+
+impl Start {
+    fn name(self) -> String {
+        let section = format!("Section {}", self.section + 1);
+        if self.screen == 0 { section } else { format!("{section}, Screen {}", self.screen + 1) }
+    }
+}
+
+struct Reading {
+    child: Child,
+    map: Option<PathBuf>,
+}
+
+impl Reading {
+    fn start(program: &Path, mode: &str, given: &[&OsStr], map: Option<PathBuf>) -> io::Result<Self> {
+        let mut command = background(program);
+        command.arg(mode).args(given).args(&map);
+        let child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+        Ok(Self { child, map })
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
+}
+
+struct Loaded {
+    run: Level,
+    timeline: Timeline,
+    video: PathBuf,
+    place: Place,
+    known: Option<Rc<KnownLevel>>,
+    map: PathBuf,
+    asked_for: Option<PathBuf>,
+}
+
+impl Loaded {
+    fn beginning(&self, start: Start) -> Option<(u32, u32)> {
+        match start {
+            Start { section: 0, screen: 0 } => Some((self.timeline.start(), 0)),
+            Start { section: 1, screen: 0 } => self.timeline.part_two(&self.run),
+            Start { section, screen } => {
+                let time = self.run.sections.get(section)?.time_at(screen * SCREEN)?;
+                Some((self.timeline.frame_of(time), time))
+            }
+        }
+    }
+
+    fn origin(&self, start: Start) -> u32 {
+        self.beginning(start).map_or(self.timeline.start(), |(frame, _)| frame)
+    }
+}
+
+#[derive(Default)]
+struct Side {
+    kind: Kind,
+    file: Option<PathBuf>,
+    attempt: Option<i64>,
+    reading: Option<Reading>,
+    problem: Option<String>,
+    loaded: Option<Loaded>,
+    footage: Option<Footage>,
+    waiting: Option<(u32, Vec<u8>)>,
+    picture: Option<TextureHandle>,
+    shown: Option<u32>,
+    has_ended: bool,
+}
+
+impl Side {
+    fn stop(&mut self) {
+        self.footage = None;
+        self.waiting = None;
+        self.shown = None;
+        self.has_ended = false;
+    }
+
+    fn forget(&mut self) {
+        self.stop();
+        self.reading = None;
+        self.problem = None;
+        self.loaded = None;
+        self.picture = None;
+    }
+
+    fn is_opening(&self) -> bool {
+        self.footage.is_some() && self.shown.is_none() && !self.has_ended
+    }
+
+    fn open(&mut self, ffmpeg: &Path, frame: u32, step: u32) {
+        let Some(loaded) = &self.loaded else { return };
+        let footage = Footage::start(ffmpeg, &loaded.video, loaded.place, frame, step);
+        self.stop();
+        match footage {
+            Ok(footage) => self.footage = Some(footage),
+            Err(error) => self.problem = Some(format!("That recording could not be played: {error}")),
+        }
+    }
+
+    fn show(&mut self, context: &egui::Context, name: &str, target: u32) -> bool {
+        let Some(footage) = &self.footage else { return true };
+        let mut newest = None;
+        loop {
+            if self.waiting.is_none() {
+                match footage.next() {
+                    Ok(frame) => self.waiting = Some(frame),
+                    Err(TryRecvError::Disconnected) => self.has_ended = true,
+                    Err(TryRecvError::Empty) => {}
+                }
+            }
+            let is_due = |(frame, _): &mut (u32, Vec<u8>)| *frame <= target || (self.shown.is_none() && newest.is_none());
+            match self.waiting.take_if(is_due) {
+                Some(frame) => newest = Some(frame),
+                None => break,
+            }
+        }
+        if let Some((frame, color)) = newest {
+            self.shown = Some(frame);
+            let image = ColorImage::from_rgb(FOOTAGE, &color);
+            match &mut self.picture {
+                Some(picture) => picture.set(image, TextureOptions::LINEAR),
+                None => self.picture = Some(context.load_texture(name, image, TextureOptions::LINEAR)),
+            }
+        }
+        self.has_ended || self.waiting.is_some() || self.shown.is_some_and(|shown| shown >= target)
+    }
+}
+
+pub struct Watch {
+    sides: [Side; 2],
+    is_ready: bool,
+    level: Option<u64>,
+    start: Start,
+    speed: u32,
+    is_playing: bool,
+    position: f64,
+    ticked: Instant,
+    needs_seek: bool,
+    gaps: Option<Vec<(u32, i32)>>,
+}
+
+impl Default for Watch {
+    fn default() -> Self {
+        Self {
+            sides: [Side { kind: Kind::Attempt, ..Side::default() }, Side::default()],
+            is_ready: false,
+            level: None,
+            start: Start::default(),
+            speed: 100,
+            is_playing: false,
+            position: 0.0,
+            ticked: Instant::now(),
+            needs_seek: false,
+            gaps: None,
+        }
+    }
+}
+
+impl Watch {
+    fn pair(&self) -> Option<[&Loaded; 2]> {
+        Some([self.sides[0].loaded.as_ref()?, self.sides[1].loaded.as_ref()?])
+    }
+
+    fn starts(&self) -> Vec<Start> {
+        let loaded: Vec<&Loaded> = self.sides.iter().filter_map(|side| side.loaded.as_ref()).collect();
+        let has_screens = loaded.len() == 1 || self.gaps.is_some();
+        let screens = if has_screens { 0..MOST_SCREENS } else { 0..1 };
+        let all = (0..2).flat_map(|section| screens.clone().map(move |screen| Start { section, screen }));
+        all.filter(|&start| loaded.iter().all(|loaded| loaded.beginning(start).is_some())).collect()
+    }
+
+    fn is_loaded(&self) -> bool {
+        self.sides.iter().any(|side| side.loaded.is_some())
+    }
+
+    fn length(&self) -> f64 {
+        let left = |loaded: &Loaded| loaded.timeline.end().saturating_sub(loaded.origin(self.start)) + AFTER_THE_END;
+        f64::from(self.sides.iter().filter_map(|side| side.loaded.as_ref()).map(left).max().unwrap_or(0))
+    }
+
+    fn frame(&self, index: usize) -> u32 {
+        let loaded = self.sides[index].loaded.as_ref();
+        let frame = loaded.map_or(0, |loaded| loaded.origin(self.start) + self.position as u32);
+        frame.min(loaded.map_or(0, |loaded| loaded.timeline.end() + AFTER_THE_END))
+    }
+
+    fn time(&self, index: usize) -> u32 {
+        self.sides[index].loaded.as_ref().map_or(0, |loaded| loaded.timeline.time_at(self.frame(index)))
+    }
+
+    fn move_to(&mut self, position: f64) {
+        self.position = position;
+        self.needs_seek = true;
+    }
+
+    fn pause(&mut self) {
+        self.is_playing = false;
+    }
+
+    pub fn leave(&mut self) {
+        if self.is_playing || self.sides.iter().any(|side| side.footage.is_some()) {
+            self.pause();
+            self.sides.iter_mut().for_each(Side::stop);
+            self.needs_seek = true;
+        }
+    }
+
+    fn advance(&mut self, ffmpeg: &Path, context: &egui::Context) {
+        let passed = self.ticked.elapsed().as_secs_f64().min(LONGEST_TICK);
+        self.ticked = Instant::now();
+        if !self.is_loaded() {
+            return;
+        }
+        if self.needs_seek && !self.sides.iter().any(Side::is_opening) {
+            self.needs_seek = false;
+            let step = if self.speed > 100 { 2 } else { 1 };
+            for index in 0..2 {
+                let frame = self.frame(index);
+                self.sides[index].open(ffmpeg, frame, step);
+            }
+        }
+        let targets = [self.frame(0), self.frame(1)];
+        let names = ["video-1", "video-2"];
+        let ready: Vec<bool> = self
+            .sides
+            .iter_mut()
+            .zip(names)
+            .zip(targets)
+            .map(|((side, name), target)| side.show(context, name, target))
+            .collect();
+        let is_opening = self.sides.iter().any(Side::is_opening);
+        if self.is_playing && !self.needs_seek && !is_opening && ready.iter().all(|&ready| ready) {
+            self.position += passed * f64::from(self.speed * FRAMES_PER_SECOND) / 100.0;
+            if self.position >= self.length() {
+                self.position = self.length();
+                self.pause();
+            }
+        }
+        if self.is_playing || self.needs_seek || is_opening {
+            context.request_repaint();
+        }
+    }
+
+    fn compare(&mut self) {
+        let gaps = self.pair().filter(|[ours, theirs]| ours.map == theirs.map).map(|[ours, theirs]| gaps(&ours.run, &theirs.run));
+        self.gaps = gaps;
+        if !self.starts().contains(&self.start) {
+            self.start = Start::default();
+        }
+        self.sides.iter_mut().for_each(Side::stop);
+        self.pause();
+        self.move_to(0.0);
+    }
+
+    fn controls(&mut self, ui: &mut Ui) {
+        let length = self.length();
+        row(ui, |ui| {
+            if main_button(ui, if self.is_playing { "Pause" } else { "Play" }) {
+                self.is_playing = !self.is_playing;
+                if self.is_playing && self.position >= length {
+                    self.move_to(0.0);
+                }
+            }
+            ui.add_space(12.0);
+            for speed in PLAYBACK_SPEEDS {
+                let name = format!("{}x", f64::from(speed) / 100.0);
+                if choice(ui, &name, self.speed == speed) && self.speed != speed {
+                    self.speed = speed;
+                    self.needs_seek = true;
+                }
+            }
+            ui.add_space(12.0);
+            let mut start = self.start;
+            let name = ui.label("Start From");
+            let list = egui::ComboBox::from_id_salt("start").width(200.0).selected_text(start.name()).show_ui(ui, |ui| {
+                for place in self.starts() {
+                    ui.selectable_value(&mut start, place, place.name());
+                }
+            });
+            list.response.labelled_by(name.id);
+            if start != self.start {
+                self.start = start;
+                self.move_to(0.0);
+            }
+        });
+        ui.add_space(8.0);
+        ui.spacing_mut().slider_width = ui.available_width();
+        let mut position = self.position;
+        if ui.add(egui::Slider::new(&mut position, 0.0..=length.max(1.0)).show_value(false)).changed() {
+            self.move_to(position);
+        }
+    }
+
+    fn show_gap(&self, ui: &Ui, row: Rect) {
+        let Some(gaps) = &self.gaps else { return };
+        let gap = gap_at(gaps, self.time(0));
+        let beginnings = self.pair().map(|pair| pair.map(|loaded| loaded.beginning(self.start)));
+        let ahead = beginnings.and_then(|[ours, theirs]| Some(ours?.1 as i32 - theirs?.1 as i32));
+        let is_later = self.start != Start::default();
+        let from_here = gap.zip(ahead).filter(|_| is_later).map(|(gap, ahead)| gap - ahead);
+        let mut right = row.right();
+        for (name, gap) in [("From Here", from_here), ("Gap", gap)] {
+            let Some(gap) = gap else { continue };
+            let write = |right: f32, text: String, font, shade| {
+                ui.painter().text(pos2(right, row.center().y), Align2::RIGHT_CENTER, text, font, shade).left()
+            };
+            right = write(right, signed(gap), display(22.0), color(Some(gap))) - 8.0;
+            right = write(right, name.to_owned(), egui::TextStyle::Body.resolve(ui.style()), QUIET) - 20.0;
+        }
+    }
+}
+
+fn watch_folder(folder: &Path, index: usize) -> PathBuf {
+    folder.join(FOLDER).join((index + 1).to_string())
+}
+
+fn is_watchable(attempt: &&Attempt) -> bool {
+    attempt.outcome == Outcome::Finished && attempt.ended.is_some() && attempt.time.is_some()
+}
+
+fn signed(gap: i32) -> String {
+    let sign = match gap.signum() {
+        1 => "+",
+        -1 => "-",
+        _ => "",
+    };
+    format!("{sign}{}", clock(gap.unsigned_abs()))
+}
+
+pub fn choose_recordings(ui: &mut Ui, recordings: &mut Option<PathBuf>) {
+    ui.horizontal(|ui| {
+        let chosen = recordings.as_ref().map(|path| path.display().to_string());
+        location(ui, chosen.as_deref(), "No Folder", BUTTON + 20.0);
+        if row_button(ui, "Browse")
+            && let Some(folder) = rfd::FileDialog::new().pick_folder()
+        {
+            *recordings = Some(folder);
+        }
+    });
+}
+
+impl Window {
+    pub fn icon(&self, runner: usize) -> Option<&TextureHandle> {
+        let chosen = &self.config.look.icons[runner];
+        self.icons.iter().find(|(icon, _)| icon == chosen).and_then(|(_, picture)| picture.as_ref())
+    }
+
+    pub fn watch(&mut self, ui: &mut Ui) {
+        self.prepare_watch();
+        self.check_readings(ui.ctx());
+        if let Some(ffmpeg) = self.ffmpeg.clone() {
+            self.watch.advance(&ffmpeg, ui.ctx());
+        }
+        title(ui, "Watch");
+        ui.spacing_mut().item_spacing.x = BETWEEN;
+        ui.columns(2, |sides| {
+            for (index, ui) in sides.iter_mut().enumerate() {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                self.choose_run(ui, index);
+                self.show_run(ui, index);
+            }
+        });
+        ui.spacing_mut().item_spacing.x = 10.0;
+        if !self.watch.is_loaded() {
+            return;
+        }
+        ui.add_space(4.0);
+        self.watch.controls(ui);
+        self.config.playback_speed = self.watch.speed;
+        if self.watch.pair().is_some() && self.watch.gaps.is_none() {
+            note(ui, "These runs are on different levels, so there is no gap to show.");
+        }
+        self.watch_map(ui);
+        ui.add_space(20.0);
+    }
+
+    fn prepare_watch(&mut self) {
+        let level = self.level.as_ref().map(|known| known.recorded.key());
+        if !self.watch.is_ready {
+            self.watch.is_ready = true;
+            self.watch.speed = self.config.playback_speed;
+            self.watch.level = level;
+            self.watch.sides[0].attempt = self.attempts.iter().rfind(is_watchable).map(|attempt| attempt.id);
+            self.watch.sides[1].file.clone_from(&self.config.personal_best);
+        } else if self.watch.level != level {
+            self.watch.level = level;
+            self.watch.sides.iter_mut().for_each(Side::forget);
+        }
+        for index in 0..2 {
+            let side = &self.watch.sides[index];
+            if side.loaded.is_some() || side.reading.is_some() || side.problem.is_some() {
+                continue;
+            }
+            let map = self.level.is_some().then(|| self.folder.join(LEVEL));
+            self.read_run(index, map);
+        }
+    }
+
+    fn read_run(&mut self, index: usize, map: Option<PathBuf>) {
+        let side = &mut self.watch.sides[index];
+        let Some(ffmpeg) = &self.ffmpeg else { return };
+        let folder = watch_folder(&self.folder, index);
+        let started = match (side.kind, &side.file, &self.config.recordings) {
+            (Kind::Recording, Some(video), _) => {
+                Reading::start(&self.program, "replay", &[ffmpeg.as_ref(), video.as_ref(), folder.as_ref()], map)
+            }
+            (Kind::Attempt, _, Some(recordings)) => {
+                let attempt = self.attempts.iter().find(|attempt| Some(attempt.id) == side.attempt);
+                let Some((ended, time)) = attempt.and_then(|attempt| attempt.ended.zip(attempt.time)) else { return };
+                let run = format!("{},{},{time}", ended.unix, ended.minutes_behind_utc);
+                let given = [ffmpeg.as_ref(), recordings.as_ref(), run.as_ref(), folder.as_ref()];
+                Reading::start(&self.program, "find", &given, map)
+            }
+            _ => return,
+        };
+        match started {
+            Ok(reading) => side.reading = Some(reading),
+            Err(error) => side.problem = Some(format!("The recording could not be opened: {error}")),
+        }
+    }
+
+    fn check_readings(&mut self, context: &egui::Context) {
+        for index in 0..2 {
+            let side = &mut self.watch.sides[index];
+            let Some(Ok(Some(ended))) = side.reading.as_mut().map(|reading| reading.child.try_wait()) else {
+                continue;
+            };
+            let Some(mut reading) = side.reading.take() else { continue };
+            let mut reason = String::new();
+            if let Some(output) = reading.child.stdout.take() {
+                drop(output.take(LONGEST_ANSWER).read_to_string(&mut reason));
+            }
+            let folder = watch_folder(&self.folder, index);
+            let reason = reason.trim();
+            let Some(replay) = Replay::load(&folder).filter(|_| ended.success()) else {
+                side.problem = Some(if reason.is_empty() { "That recording could not be read." } else { reason }.to_owned());
+                continue;
+            };
+            let video = side.file.clone().filter(|_| side.kind == Kind::Recording).unwrap_or_else(|| PathBuf::from(reason));
+            let own_map = replay.has_own_map().then(|| folder.join(RUN));
+            let known = match &own_map {
+                Some(_) => Some(Rc::new(KnownLevel::show(replay.run.clone(), &format!("watch-{index}"), context))),
+                None => self.level.clone().map(Rc::new),
+            };
+            let asked_for = reading.map.clone();
+            let map = own_map.or_else(|| asked_for.clone()).unwrap_or_default();
+            let Replay { run, timeline, place } = replay;
+            side.loaded = Some(Loaded { run, timeline, video, place, known, map, asked_for });
+            self.share_map();
+            self.watch.compare();
+        }
+        if self.watch.sides.iter().any(|side| side.reading.is_some()) {
+            context.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+    }
+
+    fn share_map(&mut self) {
+        let Some([first, second]) = self.watch.pair() else { return };
+        let map = first.map.clone();
+        if first.map == second.map || second.asked_for.as_ref() == Some(&map) {
+            if let (true, Some(known)) = (first.map == second.map, first.known.clone()) {
+                self.watch.sides[1].loaded.as_mut().into_iter().for_each(|second| second.known = Some(known.clone()));
+            }
+            return;
+        }
+        self.watch.sides[1].forget();
+        self.read_run(1, Some(map));
+    }
+
+    fn choose_run(&mut self, ui: &mut Ui, index: usize) {
+        section(ui, ["Video 1", "Video 2"][index]);
+        let before = {
+            let side = &self.watch.sides[index];
+            (side.kind, side.attempt, side.file.clone())
+        };
+        let watchable: Vec<&Attempt> = self.attempts.iter().filter(is_watchable).collect();
+        let mut recordings = self.config.recordings.clone();
+        let side = &mut self.watch.sides[index];
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut side.kind, Kind::Recording, "Recording");
+            ui.radio_value(&mut side.kind, Kind::Attempt, "Attempt");
+        });
+        ui.add_space(4.0);
+        if side.kind == Kind::Recording {
+            ui.horizontal(|ui| {
+                let chosen = side.file.as_ref().map(|path| path.display().to_string());
+                location(ui, chosen.as_deref(), "No Recording", BUTTON + 20.0);
+                if row_button(ui, "Browse")
+                    && let Some(path) = rfd::FileDialog::new().add_filter("Video", &["mkv", "mp4"]).pick_file()
+                {
+                    side.file = Some(path);
+                    side.forget();
+                }
+            });
+        } else if recordings.is_none() {
+            note(ui, "Pick the folder where OBS, Streamlabs or Meld saves your recordings.");
+            choose_recordings(ui, &mut recordings);
+        } else if watchable.is_empty() {
+            note(ui, "Finish a run while you record to watch it here.");
+        } else {
+            let latest = watchable.last().map(|attempt| attempt.id);
+            side.attempt = side.attempt.filter(|&picked| watchable.iter().any(|attempt| attempt.id == picked)).or(latest);
+            let picked = watchable.iter().find(|attempt| Some(attempt.id) == side.attempt);
+            let shown = picked.map(|attempt| describe(attempt)).unwrap_or_default();
+            egui::ComboBox::from_id_salt("run").width(ui.available_width()).selected_text(shown).show_ui(ui, |ui| {
+                for attempt in watchable.iter().rev() {
+                    ui.selectable_value(&mut side.attempt, Some(attempt.id), describe(attempt));
+                }
+            });
+        }
+        if before != (side.kind, side.attempt, side.file.clone()) {
+            side.forget();
+            self.watch.pause();
+        }
+        self.use_recordings(recordings);
+    }
+
+    pub fn use_recordings(&mut self, recordings: Option<PathBuf>) {
+        if self.config.recordings != recordings {
+            self.config.recordings = recordings;
+            self.watch.sides.iter_mut().filter(|side| side.kind == Kind::Attempt).for_each(Side::forget);
+        }
+    }
+
+    fn show_run(&self, ui: &mut Ui, index: usize) {
+        ui.add_space(8.0);
+        let wide = ui.available_width();
+        let (area, _) = ui.allocate_exact_size(vec2(wide, wide * 0.75), Sense::hover());
+        ui.painter().rect_filled(area, 4.0, SUNKEN);
+        let side = &self.watch.sides[index];
+        let time = self.watch.time(index);
+        match (&side.loaded, &side.picture) {
+            (Some(_), Some(picture)) => {
+                ui.painter().image(picture.id(), area, WHOLE, Color32::WHITE);
+            }
+            _ => {
+                let waiting = side.reading.is_some().then_some(if side.kind == Kind::Attempt {
+                    "Finding your recording"
+                } else {
+                    "Reading your video"
+                });
+                if let Some(text) = side.problem.as_deref().or(waiting) {
+                    let text = RichText::new(text).color(if side.problem.is_some() { INK } else { QUIET });
+                    ui.put(area.shrink(24.0), egui::Label::new(text).wrap());
+                }
+            }
+        }
+        if side.loaded.is_some() {
+            let (row, _) = ui.allocate_exact_size(vec2(wide, 30.0), Sense::hover());
+            ui.painter().text(row.left_center(), Align2::LEFT_CENTER, clock(time), display(22.0), INK);
+            if index == 0 {
+                self.watch.show_gap(ui, row);
+            }
+        }
+    }
+
+    fn watch_map(&self, ui: &mut Ui) {
+        let Some(pair) = self.watch.pair().filter(|_| self.watch.gaps.is_some()) else { return };
+        let Some(known) = &pair[0].known else { return };
+        let spots = [0, 1].map(|index| rival(&pair[index].run, self.watch.time(index)));
+        let sections = &known.level.sections;
+        let room = ui.available_width() - BETWEEN * sections.len().saturating_sub(1) as f32;
+        let scale = room / sections.iter().map(|section| section.width).sum::<usize>().max(1) as f32;
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = BETWEEN;
+            for index in 0..sections.len() {
+                let area = section_map(ui, known, index, scale, false);
+                let painter = ui.painter_at(area);
+                for runner in [1, 0] {
+                    if let Some((_, (x, y))) = spots[runner].filter(|&(section, _)| section == index) {
+                        mark(&painter, self.icon(runner), area.min + vec2(x as f32, y as f32) * scale, MAP_ICON, None);
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Loaded, Start};
+    use ninji_tracker::level::{Level, Section, Step};
+    use ninji_tracker::timeline::Timeline;
+    use ninji_tracker::timer::Place;
+
+    fn loaded(pace: u32, first_frame: u32) -> Loaded {
+        let path = |from: u32| {
+            let step = |index: u32| Step { time: from + index * pace, camera: (0, 0), mario: Some((index as i32 * 8, 0)) };
+            Section { path: (0..=100).map(step).collect(), ..Section::default() }
+        };
+        let run = Level { total: 200 * pace + 2, sections: vec![path(0), path(100 * pace + 2)] };
+        let mut timeline = Timeline::default();
+        for (index, section) in (0..).zip(&run.sections) {
+            for step in &section.path {
+                timeline.add(first_frame + step.time / 2 + index * 134, step.time);
+            }
+        }
+        let place = Place { left: 0.0, top: 0.0, wide: 1.0, tall: 1.0 };
+        Loaded { run, timeline, video: Default::default(), place, known: None, map: Default::default(), asked_for: None }
+    }
+
+    #[test]
+    fn both_runs_start_from_the_same_place() {
+        let (fast, slow) = (loaded(4, 0), loaded(6, 500));
+        let beginnings = |section, screen| [&fast, &slow].map(|run| run.beginning(Start { section, screen }));
+        assert_eq!(beginnings(0, 0), [Some((0, 0)), Some((500, 0))]);
+        assert_eq!(beginnings(0, 2), [Some((128, 256)), Some((692, 384))]);
+        assert_eq!(beginnings(1, 0), [Some((335, 400)), Some((935, 600))]);
+        assert_eq!(beginnings(0, 4), [None, None]);
+        assert_eq!(Start { section: 1, screen: 2 }.name(), "Section 2, Screen 3");
+    }
+}

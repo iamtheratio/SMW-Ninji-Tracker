@@ -11,6 +11,7 @@ mod setup;
 mod store;
 mod theme;
 mod tracker;
+mod watch;
 
 use std::error::Error;
 use std::fs::{self, File, TryLockError};
@@ -29,16 +30,18 @@ use ninji_tracker::attempts::Outcome;
 use ninji_tracker::bests::{self, Bests, Records};
 use ninji_tracker::config::{Config, find_ffmpeg};
 use ninji_tracker::control::{Command, Ended, Message, Report, Status};
-use ninji_tracker::emulator::{can_capture, emulators, label, played_on};
+use ninji_tracker::emulator::{can_capture, emulators, played_on};
 use ninji_tracker::icons::Icon;
 use ninji_tracker::overlay::{SESSION, write_bests, write_icons, write_look};
 use ninji_tracker::progress::Spot;
+use ninji_tracker::reader;
 use ninji_tracker::recording::cameras;
-use ninji_tracker::tally::Tally;
+use ninji_tracker::tally::{Counts, Tally};
 use ninji_tracker::timer::clock;
 use store::{Attempt, Store};
 use theme::{INK, QUIET, SIDEBAR, SURFACE, display, page_link, title};
 use tracker::Tracker;
+use watch::Watch;
 
 const RETRY: Duration = Duration::from_secs(3);
 const CAMERAS_AGE: Duration = Duration::from_secs(5);
@@ -52,14 +55,16 @@ enum Page {
     Attempts,
     Overlay,
     Compare,
+    Watch,
     Settings,
 }
 
-const PAGES: [(Page, &str); 5] = [
+const PAGES: [(Page, &str); 6] = [
     (Page::Live, "Live"),
     (Page::Attempts, "Attempts"),
     (Page::Overlay, "Overlay"),
     (Page::Compare, "Compare"),
+    (Page::Watch, "Watch"),
     (Page::Settings, "Settings"),
 ];
 
@@ -77,6 +82,7 @@ struct Window {
     unsent: Vec<Command>,
     next_start: Instant,
     report: Option<Report>,
+    counts: Counts,
     store: Option<Store>,
     attempts: Vec<Attempt>,
     tracked_bests: Bests,
@@ -87,9 +93,11 @@ struct Window {
     removed: Option<Attempt>,
     removing: Option<Attempt>,
     study: Option<Study>,
+    watch: Watch,
     level: Option<KnownLevel>,
     runs: Vec<(i64, u32)>,
     compared: Option<Option<i64>>,
+    shortest_sent: Option<u32>,
     spot: Option<Spot>,
     spot_is_shown: Arc<AtomicBool>,
     line: Vec<(usize, i32, i32)>,
@@ -105,14 +113,14 @@ struct Window {
 }
 
 impl Window {
-    fn new(home: &Path, context: &egui::Context) -> Self {
+    fn new(program: &Path, home: &Path, context: &egui::Context) -> Self {
         let folder = home.join("overlay");
         let loaded = Config::load(&folder.join("settings.txt"));
         let config = loaded.as_ref().cloned().unwrap_or_default();
         let typed_bests = config.bests.map(|best| best.map(clock).unwrap_or_default());
         let mut window = Self {
             page: Page::Live,
-            program: home.join("smw-ninji-tracker.exe"),
+            program: program.to_path_buf(),
             font: config.look.font.clone(),
             font_previewed: theme::load_fonts(context, &config.look.font),
             folder,
@@ -124,6 +132,7 @@ impl Window {
             unsent: Vec::new(),
             next_start: Instant::now(),
             report: None,
+            counts: Tally::default().counts(),
             store: None,
             attempts: Vec::new(),
             tracked_bests: [None; 4],
@@ -134,9 +143,11 @@ impl Window {
             removed: None,
             removing: None,
             study: None,
+            watch: Watch::default(),
             level: None,
             runs: Vec::new(),
             compared: None,
+            shortest_sent: None,
             spot: None,
             spot_is_shown: Arc::default(),
             line: Vec::new(),
@@ -153,8 +164,12 @@ impl Window {
             copied_at: None,
         };
         window.level = KnownLevel::load(&window.folder, context);
+        if window.level.is_some() {
+            window.config.look = window.config.look.clone().with_room_for_level();
+        }
         window.find_ffmpeg(context);
         window.open_store();
+        window.counts = Tally::load(&window.folder.join(SESSION)).unwrap_or_default().counts();
         window.find_runs();
         window.load_icons(context);
         window
@@ -265,7 +280,10 @@ impl Window {
         let messages = self.tracker.as_ref().map(Tracker::messages).unwrap_or_default();
         for (message, at) in messages {
             match message {
-                Message::Report(report) => self.report = Some(report),
+                Message::Report(report) => {
+                    self.report = Some(report);
+                    self.counts = report.counts;
+                }
                 Message::Map => self.use_new_map(context),
                 Message::Split(part_one) => self.records.split(part_one, self.known_bests()),
                 Message::Bests(times) => {
@@ -312,11 +330,20 @@ impl Window {
             Ok(tracker) => {
                 self.tracker = Some(tracker);
                 self.compared = None;
+                self.shortest_sent = None;
                 for command in std::mem::take(&mut self.unsent) {
                     self.send(command);
                 }
             }
             Err(error) => self.problem = Some(format!("The tracker could not start: {error}")),
+        }
+    }
+
+    fn share_shortest(&mut self) {
+        let shortest = self.config.shortest_attempt;
+        if self.tracker.is_some() && self.shortest_sent != Some(shortest) {
+            self.shortest_sent = Some(shortest);
+            self.send(Command::Shortest(shortest));
         }
     }
 
@@ -346,8 +373,7 @@ impl Window {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             let needed = match self.report.map(|report| report.status) {
                 _ if self.ffmpeg.is_none() => "FFmpeg Is Missing".to_owned(),
-                Some(Status::WaitingForCamera) => format!("Waiting for {}", label(&self.config.camera)),
-                Some(Status::LookingForTimer) => Status::LookingForTimer.text().to_owned(),
+                Some(status @ (Status::WaitingForCamera | Status::LookingForTimer)) => status.text().to_owned(),
                 _ => return,
             };
             ui.label(RichText::new(needed).color(QUIET));
@@ -371,6 +397,7 @@ impl Window {
                     scrolling(ui, |ui| self.overlay(ui));
                 }
                 Page::Compare => scrolling(ui, |ui| self.compare(ui)),
+                Page::Watch => scrolling_within(ui, f32::INFINITY, |ui| self.watch(ui)),
                 Page::Settings => scrolling(ui, |ui| self.settings(ui)),
             }
         });
@@ -417,8 +444,12 @@ fn unix_seconds(at: SystemTime) -> Option<i64> {
 }
 
 fn scrolling(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    scrolling_within(ui, READING_WIDTH, contents);
+}
+
+fn scrolling_within(ui: &mut Ui, widest: f32, contents: impl FnOnce(&mut Ui)) {
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        ui.set_max_width(ui.available_width().min(READING_WIDTH) - 12.0);
+        ui.set_max_width(ui.available_width().min(widest) - 12.0);
         contents(ui);
     });
 }
@@ -433,6 +464,10 @@ impl eframe::App for Window {
         self.keep_tracking(&context);
         self.check_study(&context);
         self.keep_comparison();
+        self.share_shortest();
+        if self.page != Page::Watch {
+            self.watch.leave();
+        }
         self.spot_is_shown.store(self.config.set_up && self.page == Page::Overlay, Ordering::Relaxed);
         if self.config.set_up {
             self.pages(ui);
@@ -462,7 +497,16 @@ fn only_one(home: &Path) -> Result<Option<File>, ()> {
     Ok(Some(file))
 }
 
-fn main() -> eframe::Result {
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut given = std::env::args_os().skip(1);
+    if let Some(mode) = given.next().filter(|mode| reader::is_asked_for(mode)) {
+        return reader::run(&mode, &given.map(PathBuf::from).collect::<Vec<_>>());
+    }
+    open_window()?;
+    Ok(())
+}
+
+fn open_window() -> eframe::Result {
     let program = std::env::current_exe().unwrap_or_default();
     let home = program.parent().unwrap_or(Path::new(".")).to_path_buf();
     let Ok(_lock) = only_one(&home) else {
@@ -476,7 +520,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |creation| {
             theme::dress(&creation.egui_ctx);
-            Ok(Box::new(Window::new(&home, &creation.egui_ctx)))
+            Ok(Box::new(Window::new(&program, &home, &creation.egui_ctx)))
         }),
     )
 }

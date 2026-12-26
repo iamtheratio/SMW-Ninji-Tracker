@@ -33,6 +33,7 @@ impl Drop for Study {
     }
 }
 
+#[derive(Clone)]
 pub struct KnownLevel {
     pub recorded: Level,
     pub level: Level,
@@ -41,13 +42,16 @@ pub struct KnownLevel {
 
 impl KnownLevel {
     pub fn load(folder: &Path, context: &egui::Context) -> Option<Self> {
-        let level = Level::load(&folder.join(LEVEL))?;
+        Level::load(&folder.join(LEVEL)).map(|level| Self::show(level, "level", context))
+    }
+
+    pub fn show(level: Level, name: &str, context: &egui::Context) -> Self {
         let picture = |(number, section): (usize, &Section)| {
             let image = ColorImage::from_rgb([section.width, section.height], section.colors.as_flattened());
-            context.load_texture(format!("level-{number}"), image, TextureOptions::LINEAR)
+            context.load_texture(format!("{name}-{number}"), image, TextureOptions::LINEAR)
         };
         let pictures = level.sections.iter().enumerate().map(picture).collect();
-        Some(Self { recorded: level.run(), level, pictures })
+        Self { recorded: level.run(), level, pictures }
     }
 }
 
@@ -56,10 +60,8 @@ fn icon_texture(folder: &Path, icon: &Icon, context: &egui::Context) -> Option<T
     Some(context.load_texture(icon.name(), image, TextureOptions::LINEAR))
 }
 
-fn section_map(ui: &mut Ui, known: &KnownLevel, index: usize) {
+pub fn section_map(ui: &mut Ui, known: &KnownLevel, index: usize, scale: f32, with_path: bool) -> egui::Rect {
     let (section, picture) = (&known.level.sections[index], &known.pictures[index]);
-    let widest = known.level.sections.iter().map(|section| section.width).max().unwrap_or(1);
-    let scale = ui.available_width() / widest as f32;
     let (rect, _) = ui.allocate_exact_size(vec2(section.width as f32, section.height as f32) * scale, Sense::hover());
     let painter = ui.painter_at(rect);
     painter.image(picture.id(), rect, WHOLE, Color32::WHITE);
@@ -68,9 +70,13 @@ fn section_map(ui: &mut Ui, known: &KnownLevel, index: usize) {
         painter.vline(x, rect.y_range(), Stroke::new(1.0, Color32::from_white_alpha(90)));
         painter.text(pos2(x + 5.0, rect.top() + 2.0), egui::Align2::LEFT_TOP, screen + 1, display(13.0), INK);
     }
+    if !with_path {
+        return rect;
+    }
     let points = section.path.iter().filter_map(|step| step.mario);
     let line = points.map(|(x, y)| rect.min + vec2(x as f32, y as f32) * scale).collect();
     painter.line(line, Stroke::new(2.0, ACCENT));
+    rect
 }
 
 impl Window {
@@ -88,10 +94,11 @@ impl Window {
         let mut is_new_level = false;
         if let Some(known) = &self.level {
             section(ui, &format!("Finish {}", clock(known.level.total)));
+            let widest = known.level.sections.iter().map(|section| section.width).max().unwrap_or(1);
             for index in 0..known.level.sections.len() {
                 ui.add_space(6.0);
                 ui.label(RichText::new(format!("Section {}", index + 1)).color(QUIET));
-                section_map(ui, known, index);
+                section_map(ui, known, index, ui.available_width() / widest as f32, true);
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {

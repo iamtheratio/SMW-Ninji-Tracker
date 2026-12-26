@@ -1,12 +1,14 @@
 use std::path::Path;
 
 use eframe::egui::{self, Ui};
+use ninji_tracker::config::LONGEST_IGNORED;
 use ninji_tracker::control::Status;
 use ninji_tracker::emulator::{self, label};
 use ninji_tracker::recording::background;
 
 use crate::Window;
-use crate::theme::{BUTTON, location, main_button, note, row_button, step, title};
+use crate::theme::{BUTTON, location, main_button, note, row, row_button, section, step, title};
+use crate::watch::choose_recordings;
 
 const NO_VIDEO: &str = "No Video Yet";
 const FFMPEG_DOWNLOAD: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
@@ -35,6 +37,22 @@ impl Window {
     pub fn settings(&mut self, ui: &mut Ui) {
         title(ui, "Settings");
         self.sources(ui, ["FFmpeg", "Game Video"]);
+        section(ui, "Short Resets");
+        row(ui, |ui| {
+            let name = ui.label("Ignore Attempts Under");
+            let mut seconds = f64::from(self.config.shortest_attempt) / 100.0;
+            let longest = f64::from(LONGEST_IGNORED) / 100.0;
+            let value = egui::DragValue::new(&mut seconds).range(0.0..=longest).speed(0.1).max_decimals(1);
+            if ui.add(value).labelled_by(name.id).changed() {
+                self.config.shortest_attempt = (seconds * 100.0).round() as u32;
+            }
+            ui.label("Seconds");
+        });
+        let mut recordings = self.config.recordings.clone();
+        step(ui, "Recordings", if recordings.is_some() { "Configured" } else { "Optional" });
+        note(ui, "Record with OBS, Streamlabs or Meld? Pick the folder they save to, and you can watch your finished runs.");
+        choose_recordings(ui, &mut recordings);
+        self.use_recordings(recordings);
     }
 
     fn sources(&mut self, ui: &mut Ui, [ffmpeg, video]: [&str; 2]) {

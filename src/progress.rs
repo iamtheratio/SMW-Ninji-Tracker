@@ -70,9 +70,9 @@ impl Progress {
         self.spot
     }
 
-    pub fn end(&mut self) -> Option<Spot> {
+    pub fn end(&mut self, is_shown: bool) -> Option<Spot> {
         let ended = self.spot.take();
-        if let Some(Spot { section, x, y, .. }) = ended {
+        if let Some(Spot { section, x, y, .. }) = ended.filter(|_| is_shown) {
             self.ends.push((section, x, y));
             self.ends.drain(..self.ends.len().saturating_sub(KEPT_ENDS));
         }

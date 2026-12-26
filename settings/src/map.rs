@@ -17,7 +17,7 @@ pub struct Run<'a> {
     pub icons: [Option<&'a TextureHandle>; 2],
 }
 
-fn mark(painter: &Painter, icon: Option<&TextureHandle>, at: Pos2, size: f32, ring: Option<Color32>) {
+pub fn mark(painter: &Painter, icon: Option<&TextureHandle>, at: Pos2, size: f32, ring: Option<Color32>) {
     if let Some(icon) = icon {
         if let Some(ring) = ring {
             painter.circle_stroke(at, size * 0.66, Stroke::new(3.0, ring));
@@ -28,7 +28,7 @@ fn mark(painter: &Painter, icon: Option<&TextureHandle>, at: Pos2, size: f32, ri
     }
 }
 
-fn color(gap: Option<i32>) -> Color32 {
+pub fn color(gap: Option<i32>) -> Color32 {
     if gap.unwrap_or(0) > 0 { BEHIND } else { AHEAD }
 }
 
@@ -36,7 +36,7 @@ fn start(level: &Level, index: usize) -> f32 {
     level.sections[..index].iter().map(|section| section.width).sum::<usize>() as f32
 }
 
-fn rival(level: &Level, time: u32) -> Option<(usize, (i32, i32))> {
+pub fn rival(level: &Level, time: u32) -> Option<(usize, (i32, i32))> {
     let begun = |section: &Section| section.path.first().is_some_and(|step| step.time <= time);
     let index = level.sections.iter().rposition(begun).unwrap_or(0);
     let section = level.sections.get(index)?;

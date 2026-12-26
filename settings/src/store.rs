@@ -3,6 +3,7 @@ use std::path::Path;
 use ninji_tracker::attempts::{Ending, Outcome};
 use ninji_tracker::bests::Bests;
 use ninji_tracker::control::{Ended, Reached};
+use ninji_tracker::library::Moment;
 use ninji_tracker::recording::background;
 use ninji_tracker::timer::clock;
 use rusqlite::{Connection, Result, Row, params};
@@ -29,7 +30,7 @@ const BESTS: &str = "
     FROM attempts WHERE removed = 0";
 const ATTEMPTS: &str = "
     SELECT id, session, coalesce(strftime('%Y-%m-%d %H:%M:%S', ended_at - minutes_behind_utc * 60, 'unixepoch'), day), finished, time,
-        section, screen, source
+        section, screen, source, ended_at, minutes_behind_utc
     FROM attempts WHERE removed = 0 ORDER BY id";
 
 pub const COLUMNS: [&str; 9] = ["Attempt", "Session", "Date", "Result", "Timer", "Frames", "Section", "Screen", "Played On"];
@@ -43,6 +44,7 @@ pub struct Attempt {
     pub time: Option<u32>,
     pub reached: Option<Reached>,
     pub source: Option<String>,
+    pub ended: Option<Moment>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +70,9 @@ fn read(row: &Row) -> Result<Attempt> {
     let (section, screen): (Option<u32>, Option<u32>) = (row.get(5)?, row.get(6)?);
     let reached = section.zip(screen).map(|(section, screen)| Reached { section, screen });
     let (id, session, date, time, source) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(4)?, row.get(7)?);
-    Ok(Attempt { id, session, date, outcome, time, reached, source })
+    let (ended_at, minutes_behind_utc): (Option<i64>, i32) = (row.get(8)?, row.get(9)?);
+    let ended = ended_at.map(|unix| Moment { unix, minutes_behind_utc });
+    Ok(Attempt { id, session, date, outcome, time, reached, source, ended })
 }
 
 pub struct Store {
@@ -313,6 +317,7 @@ mod tests {
             time: Some(2986),
             reached,
             source: Some("Nt, \"Super\"".to_owned()),
+            ended: None,
         };
         assert_eq!(
             export(&[&attempt], Format::Csv),

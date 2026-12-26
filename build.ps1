@@ -25,5 +25,4 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $finished = Join-Path $PSScriptRoot 'dist'
 New-Item -ItemType Directory -Force $finished | Out-Null
 Copy-Item 'target\release\ninji-settings.exe' (Join-Path $finished 'Ninji Tracker.exe')
-Copy-Item 'target\release\smw-ninji-tracker.exe' $finished
 Write-Output "Built $finished\Ninji Tracker.exe"

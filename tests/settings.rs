@@ -61,9 +61,12 @@ fn settings_survive_being_saved() {
     };
     let config = Config {
         camera: "Cam Link 4K".to_owned(),
+        shortest_attempt: 350,
+        playback_speed: 25,
         area: Area::parse("250,0,500,1000"),
         ffmpeg: Some("C:/Tools/ffmpeg.exe".into()),
         personal_best: Some("F:/Videos/a=b.mkv".into()),
+        recordings: Some("D:/Recordings".into()),
         against: Against::Attempt(74),
         bests: [Some(1320), None, None, Some(2986)],
         game_bests: Some([1352, 1590, 2942, 2972]),
@@ -128,4 +131,26 @@ fn a_wide_overlay_shows_more_of_the_level() {
         let across = look.width as f32 / (look.map_scale(184.0) * 256.0);
         assert!((across - screens as f32).abs() < 0.1, "{across} screens across instead of {screens}");
     }
+}
+
+#[test]
+fn quick_resets_are_not_attempts() {
+    let mut tally = Tally::default();
+    Command::read(&Command::Shortest(200).line()).unwrap().apply(&mut tally);
+    let ending = |outcome, time| Some(Ending { outcome, frame: 0, time, part_one: None });
+    tally.advance(10, None, Some(140));
+    assert_eq!(tally.counts().played_seconds, 0);
+    for (frame, outcome, time) in [(20, Outcome::Failed, 198), (30, Outcome::Failed, 200), (40, Outcome::Finished, 150)] {
+        tally.advance(frame, ending(outcome, time), None);
+    }
+    let counts = tally.counts();
+    assert_eq!((counts.attempts, counts.failed, counts.finished), (2, 1, 1));
+}
+
+#[test]
+fn a_known_level_gets_its_room_on_the_overlay() {
+    let look = Look::default();
+    assert_eq!(look.clone().with_room_for_level(), look.clone().fitted(true));
+    let chosen = Look { height: 400, ..look };
+    assert_eq!(chosen.clone().with_room_for_level(), chosen);
 }

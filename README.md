@@ -29,7 +29,7 @@ Using something else, or OBS already holds your capture card? Start the OBS virt
 2. Add a Browser source in OBS and tick **Local file**.
 3. Paste the location, then type in the width and height the app shows you.
 
-Side Panel fits a narrow column. Wide Strip fits across a vertical stream. You can change the size, font, colors and what shows, and OBS picks up your changes while it runs.
+The overlay starts as a Wide Strip that fits across a vertical stream. Side Panel fits a narrow column. You can change the size, font, colors and what shows, and OBS picks up your changes while it runs.
 
 ## Race a run
 
@@ -43,9 +43,20 @@ The overlay then shows both icons on a map of the level, with your gap in second
 
 You don't need a recording to get a map. Finish one run and the tracker draws the level from it. Moving to a new level? Press **Start New Level** under the map.
 
+## Watch two runs side by side
+
+Open the **Watch** page and pick a run for each side:
+
+- **Recording**: any `.mkv` or `.mp4` of a full run.
+- **Attempt**: one of your finishes. Record with OBS, Streamlabs or Meld while you play, and pick that folder under Recordings on the Settings page. The app finds the right video and jumps to the run.
+
+Press Play. The app crops each video to the game, starts both runs together and shows the gap. You can slow down to 0.25x, speed up to 2x, or drag the bar. **Start From** lines both runs up at Section 1, Section 2, or any screen in between, so you can see who takes that part faster.
+
 ## Look back at your attempts
 
 The **Attempts** page lists each run with its time, frames, the section and screen where it ended, and whether you played on a capture card or which emulator. Export it as text, CSV or JSON.
+
+Resets under 2 seconds don't count. You can change that number on the Settings page.
 
 Miscounted? Remove the attempt, or press Add Missed. Practicing? Press Pause Counting on the Live page.
 
@@ -75,7 +86,7 @@ rustup override set stable-x86_64-pc-windows-gnu
 .\build.ps1
 ```
 
-You'll find the app in `dist`. Keep both `.exe` files together.
+You'll find `Ninji Tracker.exe` in `dist`. That one file is the whole app.
 
 Run the tests with `.\build.ps1 -Test`.
 

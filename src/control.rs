@@ -12,6 +12,7 @@ pub enum Command {
     Add(Outcome, Option<u32>),
     Remove(Outcome, Option<u32>),
     Compare(Option<i64>),
+    Shortest(u32),
 }
 
 impl Command {
@@ -26,6 +27,7 @@ impl Command {
             Self::StartOver => "start-over".to_owned(),
             Self::Add(outcome, time) => attempt("add", outcome, time),
             Self::Remove(outcome, time) => attempt("remove", outcome, time),
+            Self::Shortest(time) => format!("shortest,{time}"),
             Self::Compare(run) => format!("compare,{}", run.map_or_else(String::new, |run| run.to_string())),
         }
     }
@@ -38,6 +40,7 @@ impl Command {
             ["start-over"] => Some(Self::StartOver),
             ["compare", ""] => Some(Self::Compare(None)),
             ["compare", run] => run.parse().ok().map(|run| Self::Compare(Some(run))),
+            ["shortest", time] => time.parse().ok().map(Self::Shortest),
             [action, finished, time] => {
                 let outcome = match *finished {
                     "0" => Outcome::Failed,
@@ -62,6 +65,7 @@ impl Command {
             Self::StartOver => tally.start_over(),
             Self::Add(outcome, time) => tally.add(outcome, time),
             Self::Remove(outcome, time) => tally.remove(outcome, time),
+            Self::Shortest(time) => tally.set_shortest(time),
             Self::Compare(_) => {}
         }
     }
@@ -79,7 +83,7 @@ impl Status {
 
     pub const fn text(self) -> &'static str {
         match self {
-            Self::WaitingForCamera => "Waiting for the Camera",
+            Self::WaitingForCamera => "No Game Video Yet",
             Self::LookingForTimer => "Start a Run to Begin",
             Self::Counting => "Counting",
         }

@@ -30,7 +30,7 @@ fn choose(against: Against, has_recording: bool, runs: &[(i64, u32)], best: Opti
     }
 }
 
-fn describe(attempt: &Attempt) -> String {
+pub fn describe(attempt: &Attempt) -> String {
     let time = attempt.time.map(clock).unwrap_or_default();
     let date = attempt.date.as_deref().unwrap_or("Unknown Date");
     format!("Attempt {}: {time}, {date}", attempt.id)

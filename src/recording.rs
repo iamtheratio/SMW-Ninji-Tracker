@@ -2,13 +2,14 @@ use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
 use crate::area::Area;
 use crate::emulator::{self, window_options};
-use crate::timer::{FRAME_BYTES, HEIGHT, WIDTH};
+use crate::timeline::FRAMES_PER_SECOND;
+use crate::timer::{FRAME_BYTES, HEIGHT, Place, WIDTH};
 
 pub struct Frame {
     pub color: Vec<u8>,
@@ -116,9 +117,21 @@ impl Follower {
             Source::Live(name) => live_options(name)?,
             Source::Video(path) => video_options(path)?,
         };
-        let crop = area.map(|area| area.crop()).unwrap_or_default();
+        Self::read(ffmpeg, input_options, &area.map(|area| area.crop()).unwrap_or_default())
+    }
+
+    pub fn start_steady(ffmpeg: &Path, video: &Path, part: Option<(u32, u32)>) -> io::Result<Self> {
+        let mut options = Vec::new();
+        if let Some((from, seconds)) = part {
+            options.extend(["-ss".to_owned(), from.to_string(), "-t".to_owned(), seconds.to_string()].map(OsString::from));
+        }
+        options.extend(video_options(video)?);
+        Self::read(ffmpeg, options, &format!("fps={FRAMES_PER_SECOND},"))
+    }
+
+    fn read(ffmpeg: &Path, input_options: Vec<OsString>, first: &str) -> io::Result<Self> {
         let fit = format!("scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:flags=area");
-        let scale = format!("{crop}{fit},pad={WIDTH}:{HEIGHT}:-1:-1,setsar=1");
+        let scale = format!("{first}{fit},pad={WIDTH}:{HEIGHT}:-1:-1,setsar=1");
         let mut child = quiet(ffmpeg)
             .args(["-v", "error"])
             .args(input_options)
@@ -168,9 +181,80 @@ impl Drop for Follower {
     }
 }
 
+pub const FOOTAGE: [usize; 2] = [960, 720];
+const FOOTAGE_AHEAD: usize = 6;
+const SHARPER: usize = 2;
+const SMALLEST_CROP: f32 = 32.0;
+const GAME: [f32; 2] = [256.0, 224.0];
+
+fn game_crop(place: Place) -> String {
+    let side = |start: f32, length: f32, most: usize| {
+        let most = (most * SHARPER) as f32;
+        let from = (start * SHARPER as f32).clamp(0.0, most - SMALLEST_CROP);
+        let to = ((start + length) * SHARPER as f32).clamp(from + SMALLEST_CROP, most);
+        (from.round() as u32, (to - from).round() as u32)
+    };
+    let (left, wide) = side(place.left, place.wide * GAME[0], WIDTH);
+    let (top, tall) = side(place.top, place.tall * GAME[1], HEIGHT);
+    format!("crop={wide}:{tall}:{left}:{top}")
+}
+
+pub struct Footage {
+    child: Child,
+    frames: Receiver<(u32, Vec<u8>)>,
+}
+
+impl Footage {
+    pub fn start(ffmpeg: &Path, video: &Path, place: Place, from: u32, step: u32) -> io::Result<Self> {
+        let (wide, tall) = (WIDTH * SHARPER, HEIGHT * SHARPER);
+        let fit = format!("scale={wide}:{tall}:force_original_aspect_ratio=decrease,pad={wide}:{tall}:-1:-1");
+        let [shown_wide, shown_tall] = FOOTAGE;
+        let crop = game_crop(place);
+        let filter = format!("fps={FRAMES_PER_SECOND}/{step},{fit},{crop},scale={shown_wide}:{shown_tall},setsar=1");
+        let mut child = quiet(ffmpeg)
+            .args(["-v", "error", "-ss", &format!("{:.4}", f64::from(from) / f64::from(FRAMES_PER_SECOND))])
+            .args(video_options(video)?)
+            .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &filter])
+            .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut video = child.stdout.take().ok_or_else(|| io::Error::other("FFmpeg did not open its pipe"))?;
+        let (sender, frames) = mpsc::sync_channel(FOOTAGE_AHEAD);
+        thread::spawn(move || {
+            for frame in (from..).step_by(step.max(1) as usize) {
+                let mut color = vec![0; shown_wide * shown_tall * 3];
+                if video.read_exact(&mut color).is_err() || sender.send((frame, color)).is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(Self { child, frames })
+    }
+
+    pub fn next(&self) -> Result<(u32, Vec<u8>), TryRecvError> {
+        self.frames.try_recv()
+    }
+}
+
+impl Drop for Footage {
+    fn drop(&mut self) {
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{camera_names, camera_options};
+    use super::{camera_names, camera_options, game_crop};
+    use crate::timer::Place;
+
+    #[test]
+    fn the_game_crop_stays_inside_the_video() {
+        assert_eq!(game_crop(Place { left: 120.0, top: 0.0, wide: 2.8125, tall: 2.4 }), "crop=1440:1075:240:0");
+        assert_eq!(game_crop(Place { left: -10.0, top: -6.0, wide: 4.0, tall: 2.5 }), "crop=1920:1080:0:0");
+    }
 
     #[test]
     fn lists_only_cameras() {

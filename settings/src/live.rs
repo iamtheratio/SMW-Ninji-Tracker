@@ -85,12 +85,7 @@ impl Window {
             title(ui, "Live");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.session_buttons(ui));
         });
-        let Some(report) = self.report else {
-            ui.add_space(12.0);
-            ui.label("Your runs will show here once the tracker receives video.");
-            return;
-        };
-        let counts = report.counts;
+        let counts = self.counts;
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             stat(ui, "Attempts", &counts.attempts.to_string());

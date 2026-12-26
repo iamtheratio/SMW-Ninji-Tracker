@@ -81,11 +81,11 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Self {
-            width: 300,
-            height: 272,
+            width: 1080,
+            height: 263,
             font: "Segoe UI".to_owned(),
-            label_size: 15,
-            number_size: 34,
+            label_size: 26,
+            number_size: 60,
             label_case: Case::Title,
             label_style: [true, false, false],
             number_style: [true, false, false],
@@ -224,6 +224,10 @@ impl Look {
         let caption = if with_map || with_chart { self.caption_height() } else { 0.0 };
         let height = LINE + self.text_height() + caption + map + chart;
         (height.ceil() as u32).clamp(*HEIGHTS.start(), *HEIGHTS.end())
+    }
+
+    pub fn with_room_for_level(self) -> Self {
+        if self.height == self.best_height(false) { self.fitted(true) } else { self }
     }
 
     pub fn fitted(self, has_level: bool) -> Self {

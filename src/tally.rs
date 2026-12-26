@@ -95,6 +95,7 @@ pub struct Tally {
     earlier_frames: u64,
     frame: u64,
     running: u32,
+    shortest: u32,
 }
 
 impl Tally {
@@ -123,9 +124,18 @@ impl Tally {
         self.running = 0;
     }
 
+    pub fn set_shortest(&mut self, time: u32) {
+        self.shortest = time;
+    }
+
+    pub fn is_real(&self, ending: &Ending) -> bool {
+        ending.outcome == Outcome::Finished || ending.time >= self.shortest
+    }
+
     pub fn advance(&mut self, frame: u64, ending: Option<Ending>, running: Option<u32>) {
         self.frame = self.earlier_frames.saturating_add(frame);
-        self.running = running.unwrap_or(0);
+        self.running = running.filter(|&time| time >= self.shortest).unwrap_or(0);
+        let ending = ending.filter(|ending| self.is_real(ending));
         self.saved.endings.extend(ending.map(|ending| Ending { frame: self.frame, ..ending }));
     }
 
