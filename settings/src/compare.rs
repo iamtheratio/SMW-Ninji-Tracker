@@ -102,10 +102,12 @@ impl Window {
         if is_new_level {
             self.start_new_level(ui.ctx());
         }
-        for (runner, name) in ["Your Icon", "Comparison Icon"].into_iter().enumerate() {
-            section(ui, name);
-            self.choose_icon(ui, runner);
-        }
+        ui.columns(2, |sides| {
+            for (runner, name) in ["Your Icon", "Comparison Icon"].into_iter().enumerate() {
+                section(&mut sides[runner], name);
+                self.choose_icon(&mut sides[runner], runner);
+            }
+        });
         ui.add_space(20.0);
     }
 
