@@ -6,6 +6,7 @@ use std::process::Stdio;
 use crate::recording::{background, quiet};
 
 const MARK: &str = "app:";
+const NOT_A_DIALOG: &str = "^(?!#32770$).+";
 const KNOWN: [(&str, &str); 7] = [
     ("mesen", "Mesen"),
     ("snes9x", "Snes9x"),
@@ -35,7 +36,8 @@ pub fn label(source: &str) -> &str {
 
 pub(crate) fn window_options(program: &str) -> Vec<OsString> {
     let name = program.replace('.', "[.]");
-    let window = format!("gfxcapture=window_exe='(?i)^{name}[.]exe$':capture_cursor=0:max_framerate=60:resize_mode=scale_aspect");
+    let window = format!("gfxcapture=window_exe='(?i)^{name}[.]exe$':window_class='{NOT_A_DIALOG}'");
+    let window = format!("{window}:capture_cursor=0:max_framerate=60:resize_mode=scale_aspect");
     let picture = format!("{window},hwdownload,format=bgra");
     ["-nostdin", "-fflags", "nobuffer", "-f", "lavfi", "-i", &picture].map(OsString::from).to_vec()
 }
