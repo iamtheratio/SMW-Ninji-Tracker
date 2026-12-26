@@ -15,7 +15,7 @@ $sqlite = Join-Path $tools 'sqlite'
 New-Item -ItemType Directory -Force $sqlite | Out-Null
 & (Join-Path $tools 'dlltool.exe') -m i386:x86-64 -d 'settings\sqlite.def' -l (Join-Path $sqlite 'libsqlite3.a')
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$env:CARGO_ENCODED_RUSTFLAGS = "-C$([char]0x1f)link-arg=-B$($linker -replace '\\', '/')$([char]0x1f)-C$([char]0x1f)dlltool=$tools\dlltool.exe"
+$env:CARGO_ENCODED_RUSTFLAGS = "-C$([char]0x1f)link-arg=-B$($linker -replace '\\', '/')$([char]0x1f)-C$([char]0x1f)dlltool=$tools\dlltool.exe$([char]0x1f)--remap-path-prefix=$HOME=home$([char]0x1f)--remap-path-prefix=$PSScriptRoot=app"
 if ($Test) {
     & $cargo test --workspace --locked
     exit $LASTEXITCODE

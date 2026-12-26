@@ -15,9 +15,9 @@ It works on Windows with a console and capture card, or with an emulator.
 
 ## Get started
 
-There's no download yet. For now you can [build the app yourself](docs/building.md).
+### [Download Ninji Tracker](https://github.com/iamtheratio/SMW-Ninji-Tracker/releases/latest)
 
-1. Open **Ninji Tracker**.
+1. On the download page, click the `.exe` file under Assets. Put it in its own folder and open it.
 2. The app needs FFmpeg, a free video program. If you don't have it, press **Download FFmpeg**, unzip it, then pick `ffmpeg.exe`.
 3. Under **Game Video**, pick your capture card or emulator. Open your emulator first so it shows up.
 4. Start a run. Your first attempt shows on the **Live** page when it ends.
@@ -53,6 +53,9 @@ Both runs start together. Slow them down, speed them up, or use **Start From** t
 To watch your own attempts, record with OBS, Streamlabs or Meld while you play. Then go to **Settings** and pick your recordings folder once. The app finds the right video for each attempt.
 
 ## Common questions
+
+**Windows says it protected my PC. What do I do?**
+Windows shows this for apps it doesn't recognize, and this one isn't signed. If you downloaded it from this page, click **More info**, then **Run anyway**. You can also [build it yourself](docs/building.md).
 
 **Do my quick resets count?**
 Resets under 2 seconds don't count. You can change that in Settings.
