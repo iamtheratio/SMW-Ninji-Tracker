@@ -1,104 +1,84 @@
 # SMW Ninji Tracker
 
-Count your Super Mario World Ninji runs while you play, and show them on stream.
+Play your Super Mario World Ninji runs. The tracker counts them for you.
 
 ![The overlay on a wide stream layout](docs/overlay.png)
 
-The tracker watches your game video and reads the clock on screen. You play. It logs each attempt, death, reset and finish, then updates an overlay you can drop into OBS.
+You get:
 
-It works with a capture card or an emulator window. I built it on an FX Pak with an Elgato Game Capture 4K60 Pro.
+- **A stream overlay** with your attempts, deaths and resets, finishes, time played and PBs.
+- **A live race** against your PB or anyone else's run, with both of you on a map of the level.
+- **A list of your attempts**, with the time and the screen where each one ended.
+- **Side-by-side playback** of any two runs, so you can see where you lose time.
 
-## Get it running
+It works on Windows with a console and capture card, or with an emulator.
 
-You need 64-bit Windows, [FFmpeg](https://www.gyan.dev/ffmpeg/builds/) (8.1 or newer for emulators) and a capture card or emulator.
+## Get started
 
-1. [Build the app](#build-it) and open `Ninji Tracker.exe`.
-2. Pick `ffmpeg.exe` if the app hasn't found it. The Download FFmpeg button opens the download in your browser; unzip it first.
-3. Pick your capture card or emulator under Game Video. Open the emulator first so it shows in the list.
-4. Start a run. The status in the bottom left changes once the tracker finds the clock.
+There's no download yet. For now you can [build the app yourself](docs/building.md).
 
-The list finds Mesen, Snes9x, RetroArch, bsnes, BizHawk, higan and ares. Keep the emulator window open and not minimized.
+1. Open **Ninji Tracker**.
+2. The app needs FFmpeg, a free video program. If you don't have it, press **Download FFmpeg**, unzip it, then pick `ffmpeg.exe`.
+3. Under **Game Video**, pick your capture card or emulator. Open your emulator first so it shows up.
+4. Start a run. Your first attempt shows on the **Live** page when it ends.
 
-Snes9x can pause when you click another window, and the tracker waits until you click back. To keep the game running, turn off "Pause When Inactive" in its settings.
-
-Using something else, or OBS already holds your capture card? Start the OBS virtual camera and pick that.
-
-## Put the overlay on stream
+## Add the overlay to your stream
 
 1. Open the **Overlay** page and press **Copy**.
-2. Add a Browser source in OBS and tick **Local file**.
-3. Paste the location, then type in the width and height the app shows you.
+2. In OBS, add a Browser source and tick **Local file**.
+3. Paste what you copied, then type in the width and height the app shows you.
 
-The overlay starts as a Wide Strip that fits across a vertical stream. Side Panel fits a narrow column. You can change the size, font, colors and what shows, and OBS picks up your changes while it runs.
+**Wide Strip** goes across your stream. **Side Panel** fits a narrow space. You can change the colors, font, size and icons, and pick what shows.
 
 ## Race a run
 
-Open the **Compare** page and choose who you're up against:
+On the **Compare** page, pick who you're racing:
 
-- **Recording**: an `.mkv` or `.mp4` of any full run. Yours, or the world record.
-- **Latest PB**: the run behind the Full Run PB on your overlay. If you set that PB before using the tracker, you race your recording until you beat it.
-- **Another Finished Run**: any finish the tracker followed from start to goal. You can also press Compare next to it on the Attempts page.
+- **Recording**: a video of any full run, yours or someone else's.
+- **Latest PB**: your best run.
+- **Another Finished Run**: any finish the tracker saved.
 
-The overlay then shows both icons on a map of the level, with your gap in seconds. Green means you're ahead.
+Your overlay shows both icons on the level and how far ahead or behind you are. Green means you're ahead.
 
-You don't need a recording to get a map. Finish one run and the tracker draws the level from it. Moving to a new level? Press **Start New Level** under the map.
+Playing a new level? Press **Start New Level** on the same page. The tracker draws the new map from your next finish.
 
 ## Watch two runs side by side
 
-Open the **Watch** page and pick a run for each side:
+1. Open the **Watch** page.
+2. Pick a video file or one of your attempts for each side.
+3. Press **Play**.
 
-- **Recording**: any `.mkv` or `.mp4` of a full run.
-- **Attempt**: one of your finishes. Record with OBS, Streamlabs or Meld while you play, and pick that folder under Recordings on the Settings page. The app finds the right video and jumps to the run.
+Both runs start together. Slow them down, speed them up, or use **Start From** to line them up at a section or screen.
 
-Press Play. The app crops each video to the game, starts both runs together and shows the gap. You can slow down to 0.25x, speed up to 2x, or drag the bar. **Start From** lines both runs up at Section 1, Section 2, or any screen in between, so you can see who takes that part faster.
+To watch your own attempts, record with OBS, Streamlabs or Meld while you play. Then go to **Settings** and pick your recordings folder once. The app finds the right video for each attempt.
 
-## Look back at your attempts
+## Common questions
 
-The **Attempts** page lists each run with its time, frames, the section and screen where it ended, and whether you played on a capture card or which emulator. Export it as text, CSV or JSON.
+**Do my quick resets count?**
+Resets under 2 seconds don't count. You can change that in Settings.
 
-Resets under 2 seconds don't count. You can change that number on the Settings page.
+**It counted something wrong. Can I fix it?**
+Yes. On the **Attempts** page, press the trash can to remove an attempt, or **Add Missed** to add one.
 
-Miscounted? Remove the attempt, or press Add Missed. Practicing? Press Pause Counting on the Live page.
+**Can I practice without it counting?**
+Press **Pause Counting** on the Live page.
 
-## What it does with your data
+**It stopped counting. Why?**
+The tracker reads the Ninji clock on your screen, so check that your webcam or an alert isn't covering it. If you use an emulator, don't minimize it. Snes9x can also pause when you click another window. Turn off "Pause When Inactive" in its settings.
 
-- Your video stays on your PC. The tracker reads frames and throws them away.
-- It opens no ports and runs no web server. The overlay is a file on your disk.
-- It makes no internet connections. The download button hands a link to your browser.
-- Your attempts, settings and maps sit in the `overlay` folder next to the app. Copy that folder to back them up.
+**My capture card or emulator isn't in the list.**
+Start the virtual camera in OBS and pick that.
 
-## Known limits
+**Does my video or data go anywhere?**
+No. Everything stays on your PC. To back it up, copy the `overlay` folder next to the app.
 
-- I've tested it on Windows 11, on Season 8 Level 1, at 60 fps. Other levels and 30 fps video are untested.
-- Snes9x 1.60 is the one emulator I've played on so far. The others are untested.
-- It needs the Ninji clock on screen. A webcam or alert covering the clock stops the count.
+## Good to know
+
+- I've tested it on Season 8 Level 1 with a capture card and Snes9x. Other levels and emulators may have problems.
 - It can't tell a death from a reset, so it counts them together.
 
-Found a level it can't read? Open an issue with a short clip.
+Something not working? [Open an issue](https://github.com/iamtheratio/SMW-Ninji-Tracker/issues) and add a short clip if you can.
 
-## Build it
+---
 
-Install [Rust](https://rustup.rs), then run this in PowerShell from the project folder:
-
-```powershell
-rustup toolchain install stable-x86_64-pc-windows-gnu --component llvm-tools
-rustup override set stable-x86_64-pc-windows-gnu
-.\build.ps1
-```
-
-You'll find `Ninji Tracker.exe` in `dist`. That one file is the whole app.
-
-Run the tests with `.\build.ps1 -Test`.
-
-| Folder | What's in it |
-| --- | --- |
-| `src` | The tracker: reads video, counts runs, builds maps. No outside packages. |
-| `settings` | The app window and the attempt history. |
-| `assets` | The overlay page, icons and clock digits. |
-| `tests` | Tests for counting, maps and settings. |
-
-## Credits
-
-A fan project, not connected to Nintendo. Super Mario World and its characters belong to Nintendo.
-
-The code is under the [MIT license](LICENSE).
+This is a fan project, not connected to Nintendo. Super Mario World and its characters belong to Nintendo. The code is free to use under the [MIT license](LICENSE).
