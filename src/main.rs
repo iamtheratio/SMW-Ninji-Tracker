@@ -28,7 +28,7 @@ const LISTEN: Duration = Duration::from_millis(100);
 const STALLED: Duration = Duration::from_secs(2);
 const REDRAW: Duration = Duration::from_millis(66);
 const USAGE: &str = "Usage:
-  smw-ninji-tracker live <ffmpeg.exe> <camera name> <overlay folder> [game area]
+  smw-ninji-tracker live <ffmpeg.exe> <camera name or app:emulator> <overlay folder> [game area]
   smw-ninji-tracker study <ffmpeg.exe> <recording.mkv or .mp4> <overlay folder>
   smw-ninji-tracker check <ffmpeg.exe> <recording.mkv or .mp4> [game area]";
 
@@ -140,7 +140,7 @@ impl<'a> Session<'a> {
         overlay.show_progress(&progress);
         Ok(Self {
             ffmpeg,
-            source: Source::Camera(camera.to_owned()),
+            source: Source::Live(camera.to_owned()),
             area,
             seen_as,
             folder: output.to_path_buf(),

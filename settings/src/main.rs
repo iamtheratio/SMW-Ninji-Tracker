@@ -29,6 +29,7 @@ use ninji_tracker::attempts::Outcome;
 use ninji_tracker::bests::{self, Bests, Records};
 use ninji_tracker::config::{Config, find_ffmpeg};
 use ninji_tracker::control::{Command, Ended, Message, Report, Status};
+use ninji_tracker::emulator::{can_capture, emulators};
 use ninji_tracker::icons::Icon;
 use ninji_tracker::overlay::{SESSION, write_bests, write_icons, write_look};
 use ninji_tracker::progress::Spot;
@@ -94,7 +95,8 @@ struct Window {
     line: Vec<(usize, i32, i32)>,
     icons: Vec<(Icon, Option<TextureHandle>)>,
     cameras: Vec<String>,
-    camera_list: Option<Receiver<Vec<String>>>,
+    needs_newer_ffmpeg: bool,
+    camera_list: Option<Receiver<(Vec<String>, bool)>>,
     cameras_asked: Option<Instant>,
     picker: Option<Picker>,
     problem: Option<String>,
@@ -140,6 +142,7 @@ impl Window {
             line: Vec::new(),
             icons: Vec::new(),
             cameras: Vec::new(),
+            needs_newer_ffmpeg: false,
             camera_list: None,
             cameras_asked: None,
             picker: None,
@@ -233,7 +236,11 @@ impl Window {
         let Some(ffmpeg) = self.ffmpeg.clone() else { return };
         if self.cameras_asked.is_none_or(|asked| asked.elapsed() > CAMERAS_AGE) {
             self.cameras_asked = Some(Instant::now());
-            self.camera_list = Some(in_background(context, move || cameras(&ffmpeg).unwrap_or_default()));
+            self.camera_list = Some(in_background(context, move || {
+                let mut found = cameras(&ffmpeg).unwrap_or_default();
+                found.extend(emulators().unwrap_or_default());
+                (found, !can_capture(&ffmpeg))
+            }));
         }
     }
 
@@ -419,7 +426,7 @@ impl eframe::App for Window {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let context = ui.ctx().clone();
         if let Some(list) = self.camera_list.as_ref().and_then(|list| list.try_recv().ok()) {
-            self.cameras = list;
+            (self.cameras, self.needs_newer_ffmpeg) = list;
         }
         self.check_snapshot(&context);
         self.keep_tracking(&context);

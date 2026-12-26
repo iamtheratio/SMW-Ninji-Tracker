@@ -4,8 +4,9 @@ use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::emulator;
 use crate::files::numbers;
-use crate::recording::{camera_options, quiet};
+use crate::recording::{live_options, quiet};
 use crate::timer::{HEIGHT, WIDTH};
 
 pub const WHOLE: u32 = 1000;
@@ -62,10 +63,11 @@ impl Snapshot {
     }
 
     pub fn take(ffmpeg: &Path, camera: &str) -> io::Result<Self> {
-        let picture = format!("select=gte(n\\,30),scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,setsar=1");
+        let skipped = if emulator::program(camera).is_some() { 0 } else { 30 };
+        let picture = format!("select=gte(n\\,{skipped}),scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,setsar=1");
         let mut child = quiet(ffmpeg)
             .args(["-v", "error"])
-            .args(camera_options(camera)?)
+            .args(live_options(camera)?)
             .args(["-map", "0:v:0", "-an", "-vf", &picture, "-frames:v", "1"])
             .args(["-c:v", "ppm", "-f", "image2pipe", "pipe:1"])
             .stdin(Stdio::null())

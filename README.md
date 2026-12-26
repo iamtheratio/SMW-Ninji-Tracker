@@ -6,18 +6,20 @@ Count your Super Mario World Ninji runs while you play, and show them on stream.
 
 The tracker watches your game video and reads the clock on screen. You play. It logs each attempt, death, reset and finish, then updates an overlay you can drop into OBS.
 
-It reads video, so the console or emulator doesn't matter as long as Windows can see the picture as a camera. I built it on an FX Pak with an Elgato Game Capture 4K60 Pro.
+It works with a capture card or an emulator window. I built it on an FX Pak with an Elgato Game Capture 4K60 Pro.
 
 ## Get it running
 
-You need 64-bit Windows, [FFmpeg](https://www.gyan.dev/ffmpeg/builds/) and a capture card or virtual camera.
+You need 64-bit Windows, [FFmpeg](https://www.gyan.dev/ffmpeg/builds/) (8.1 or newer for emulators) and a capture card or emulator.
 
 1. [Build the app](#build-it) and open `Ninji Tracker.exe`.
 2. Pick `ffmpeg.exe` if the app hasn't found it. The Download FFmpeg button opens the download in your browser; unzip it first.
-3. Pick your capture card. No card? Start the virtual camera in OBS and pick that.
+3. Pick your capture card or emulator under Game Video. Open the emulator first so it shows in the list.
 4. Start a run. The status in the bottom left changes once the tracker finds the clock.
 
-If another program is holding your capture card and you see "No Video Yet", use the OBS virtual camera.
+The list finds Mesen, Snes9x, RetroArch, bsnes, BizHawk, higan and ares. Keep the emulator window open; a minimized window can stop the video.
+
+Using something else, or OBS already holds your capture card? Start the OBS virtual camera and pick that.
 
 ## Put the overlay on stream
 
@@ -55,6 +57,7 @@ Miscounted? Remove the attempt, or press Add Missed. Practicing? Press Pause Cou
 ## Known limits
 
 - I've tested it on Windows 11, on Season 8 Level 1, at 60 fps. Other levels and 30 fps video are untested.
+- I tested window capture with recorded gameplay in a stand-in window, and haven't tried each emulator yet.
 - It needs the Ninji clock on screen. A webcam or alert covering the clock stops the count.
 - It can't tell a death from a reset, so it counts them together.
 

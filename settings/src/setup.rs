@@ -2,6 +2,7 @@ use std::path::Path;
 
 use eframe::egui::{self, Ui};
 use ninji_tracker::control::Status;
+use ninji_tracker::emulator::{self, label};
 use ninji_tracker::recording::background;
 
 use crate::Window;
@@ -48,20 +49,24 @@ impl Window {
             Some(Status::Counting) => "Configured",
         };
         step(ui, video, state);
-        note(ui, "Pick your capture card, or start the virtual camera in OBS or your streaming app and pick that.");
+        note(ui, "Pick your capture card or your emulator. Open the emulator first so it shows in the list.");
         self.choose_camera(ui);
         self.choose_area(ui);
     }
 
     fn choose_camera(&mut self, ui: &mut Ui) {
         let before = self.config.camera.clone();
-        let list = egui::ComboBox::from_id_salt("camera").width(320.0).selected_text(&self.config.camera).show_ui(ui, |ui| {
-            for camera in &self.cameras {
-                ui.selectable_value(&mut self.config.camera, camera.clone(), camera);
-            }
-        });
+        let list =
+            egui::ComboBox::from_id_salt("camera").width(320.0).selected_text(label(&self.config.camera)).show_ui(ui, |ui| {
+                for camera in &self.cameras {
+                    ui.selectable_value(&mut self.config.camera, camera.clone(), label(camera));
+                }
+            });
         if list.inner.is_some() {
             self.list_cameras(ui.ctx());
+        }
+        if self.needs_newer_ffmpeg && emulator::program(&self.config.camera).is_some() {
+            note(ui, "Your FFmpeg is too old to read an emulator. Get version 8.1 or newer, then pick it above.");
         }
         if before != self.config.camera {
             self.use_area(None, ui.ctx());

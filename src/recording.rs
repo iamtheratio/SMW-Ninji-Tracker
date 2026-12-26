@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::area::Area;
+use crate::emulator::{self, window_options};
 use crate::timer::{FRAME_BYTES, HEIGHT, WIDTH};
 
 pub struct Frame {
@@ -52,7 +53,7 @@ pub fn cameras(ffmpeg: &Path) -> io::Result<Vec<String>> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
-    Camera(String),
+    Live(String),
     Video(PathBuf),
 }
 
@@ -73,7 +74,11 @@ fn video_options(path: &Path) -> io::Result<Vec<OsString>> {
     Ok(options.into_iter().map(OsString::from).chain([file_address(path)]).collect())
 }
 
-pub(crate) fn camera_options(name: &str) -> io::Result<Vec<OsString>> {
+pub(crate) fn live_options(name: &str) -> io::Result<Vec<OsString>> {
+    emulator::program(name).map_or_else(|| camera_options(name), |program| Ok(window_options(program)))
+}
+
+fn camera_options(name: &str) -> io::Result<Vec<OsString>> {
     if name.is_empty() || name.contains([':', '"']) || name.chars().any(char::is_control) {
         return Err(io::Error::other("That camera name is not allowed"));
     }
@@ -108,7 +113,7 @@ fn read_frames(mut video: ChildStdout, spare: &Receiver<Vec<u8>>, filled: &Sende
 impl Follower {
     pub fn start(ffmpeg: &Path, source: &Source, area: Option<Area>) -> io::Result<Self> {
         let input_options = match source {
-            Source::Camera(name) => camera_options(name)?,
+            Source::Live(name) => live_options(name)?,
             Source::Video(path) => video_options(path)?,
         };
         let crop = area.map(|area| area.crop()).unwrap_or_default();

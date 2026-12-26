@@ -3,6 +3,7 @@ pub mod attempts;
 pub mod bests;
 pub mod config;
 pub mod control;
+pub mod emulator;
 pub mod files;
 pub mod icons;
 pub mod level;
