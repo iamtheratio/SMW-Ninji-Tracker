@@ -165,7 +165,7 @@ impl Window {
                 }
             }
         });
-        if ui.push_id(runner, |ui| ui.button("Upload Image").clicked()).inner
+        if ui.push_id(runner, |ui| ui.horizontal(|ui| ui.button("Upload Image").clicked()).inner).inner
             && let Some(ffmpeg) = &self.ffmpeg
             && let Some(image) = rfd::FileDialog::new().add_filter("Image", &IMAGE_KINDS).pick_file()
         {
