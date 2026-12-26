@@ -8,6 +8,7 @@ use ninji_tracker::recording::background;
 use crate::Window;
 use crate::theme::{BUTTON, location, main_button, note, row_button, step, title};
 
+const NO_VIDEO: &str = "No Video Yet";
 const FFMPEG_DOWNLOAD: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
 const FFMPEG_STEPS: [&str; 3] = [
     "1. Download the zip. It comes from gyan.dev, one of the Windows builds ffmpeg.org links to.",
@@ -44,14 +45,18 @@ impl Window {
         }
         self.choose_ffmpeg(ui);
         let state = match self.report.map(|report| report.status) {
-            None | Some(Status::WaitingForCamera) => "No Video Yet",
+            None | Some(Status::WaitingForCamera) => NO_VIDEO,
             Some(Status::LookingForTimer) => "Start a Run to Begin",
             Some(Status::Counting) => "Configured",
         };
         step(ui, video, state);
         note(ui, "Pick your capture card or your emulator. Open the emulator first so it shows in the list.");
         self.choose_camera(ui);
-        self.choose_area(ui);
+        if emulator::program(&self.config.camera).is_none() {
+            self.choose_area(ui);
+        } else if state == NO_VIDEO {
+            note(ui, "Click your game to carry on. Some emulators pause when you click another window.");
+        }
     }
 
     fn choose_camera(&mut self, ui: &mut Ui) {

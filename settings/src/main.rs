@@ -29,7 +29,7 @@ use ninji_tracker::attempts::Outcome;
 use ninji_tracker::bests::{self, Bests, Records};
 use ninji_tracker::config::{Config, find_ffmpeg};
 use ninji_tracker::control::{Command, Ended, Message, Report, Status};
-use ninji_tracker::emulator::{can_capture, emulators};
+use ninji_tracker::emulator::{can_capture, emulators, label};
 use ninji_tracker::icons::Icon;
 use ninji_tracker::overlay::{SESSION, write_bests, write_icons, write_look};
 use ninji_tracker::progress::Spot;
@@ -345,8 +345,9 @@ impl Window {
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             let needed = match self.report.map(|report| report.status) {
-                _ if self.ffmpeg.is_none() => "FFmpeg Is Missing",
-                Some(status @ (Status::WaitingForCamera | Status::LookingForTimer)) => status.text(),
+                _ if self.ffmpeg.is_none() => "FFmpeg Is Missing".to_owned(),
+                Some(Status::WaitingForCamera) => format!("Waiting for {}", label(&self.config.camera)),
+                Some(Status::LookingForTimer) => Status::LookingForTimer.text().to_owned(),
                 _ => return,
             };
             ui.label(RichText::new(needed).color(QUIET));

@@ -17,7 +17,9 @@ You need 64-bit Windows, [FFmpeg](https://www.gyan.dev/ffmpeg/builds/) (8.1 or n
 3. Pick your capture card or emulator under Game Video. Open the emulator first so it shows in the list.
 4. Start a run. The status in the bottom left changes once the tracker finds the clock.
 
-The list finds Mesen, Snes9x, RetroArch, bsnes, BizHawk, higan and ares. Keep the emulator window open; a minimized window can stop the video.
+The list finds Mesen, Snes9x, RetroArch, bsnes, BizHawk, higan and ares. Keep the emulator window open and not minimized.
+
+Snes9x can pause when you click another window, and the tracker waits until you click back. To keep the game running, turn off "Pause When Inactive" in its settings.
 
 Using something else, or OBS already holds your capture card? Start the OBS virtual camera and pick that.
 
