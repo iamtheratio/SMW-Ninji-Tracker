@@ -100,3 +100,5 @@ Run the tests with `.\build.ps1 -Test`.
 ## Credits
 
 A fan project, not connected to Nintendo. Super Mario World and its characters belong to Nintendo.
+
+The code is under the [MIT license](LICENSE).
