@@ -3,9 +3,9 @@ use ninji_tracker::attempts::Outcome;
 use ninji_tracker::control::Command;
 use ninji_tracker::timer::clock;
 
-use crate::Window;
 use crate::store::Attempt;
 use crate::theme::{ACCENT, CONTROL_LIT, INK, QUIET, SUNKEN, display, duration, main_button, section, title};
+use crate::{Page, Window};
 
 const SECONDS: usize = 40;
 const CHART_HEIGHT: f32 = 320.0;
@@ -64,7 +64,7 @@ fn brick_chart(ui: &mut Ui, columns: &[Column]) {
     }
 }
 
-fn key(ui: &mut Ui, color: Color32, label: &str) {
+pub fn key(ui: &mut Ui, color: Color32, label: &str) {
     let (square, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
     ui.painter().rect_filled(square, 2.0, color);
     ui.label(label);
@@ -118,6 +118,11 @@ impl Window {
             return;
         }
         self.confirming = ui.button("New Session").clicked();
+        let latest = self.attempts.iter().rev().map(|attempt| attempt.id).find(|attempt| self.viewable.contains(attempt));
+        if let Some(latest) = latest.filter(|_| self.level.is_some() && ui.button("Last Run").clicked()) {
+            self.page = Page::Attempts;
+            self.open_review(latest);
+        }
         if ui.button(if report.paused { "Resume Counting" } else { "Pause Counting" }).clicked() {
             self.send(if report.paused { Command::Resume } else { Command::Pause });
         }

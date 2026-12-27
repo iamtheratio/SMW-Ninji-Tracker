@@ -6,6 +6,7 @@ mod history;
 mod live;
 mod map;
 mod overlay;
+mod review;
 mod runs;
 mod setup;
 mod store;
@@ -13,6 +14,7 @@ mod theme;
 mod tracker;
 mod watch;
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
@@ -32,12 +34,14 @@ use ninji_tracker::config::{Config, find_ffmpeg};
 use ninji_tracker::control::{Command, Ended, Message, Report, Status};
 use ninji_tracker::emulator::{can_capture, emulators, played_on};
 use ninji_tracker::icons::Icon;
-use ninji_tracker::overlay::{SESSION, write_bests, write_icons, write_look};
+use ninji_tracker::overlay::{SESSION, saved_runs, write_bests, write_icons, write_look, write_worst};
 use ninji_tracker::progress::Spot;
 use ninji_tracker::reader;
 use ninji_tracker::recording::cameras;
 use ninji_tracker::tally::{Counts, Tally};
+use ninji_tracker::timeline::{SlowSpot, SlowSpots};
 use ninji_tracker::timer::clock;
+use review::Review;
 use store::{Attempt, Store};
 use theme::{INK, QUIET, SIDEBAR, SURFACE, display, page_link, title};
 use tracker::Tracker;
@@ -97,6 +101,12 @@ struct Window {
     level: Option<KnownLevel>,
     runs: Vec<(i64, u32)>,
     compared: Option<Option<i64>>,
+    worst: Option<SlowSpot>,
+    slow: SlowSpots,
+    kept: Option<u32>,
+    viewable: HashSet<i64>,
+    review: Option<Review>,
+    shared_worst: Option<Option<SlowSpot>>,
     shortest_sent: Option<u32>,
     spot: Option<Spot>,
     spot_is_shown: Arc<AtomicBool>,
@@ -147,6 +157,12 @@ impl Window {
             level: None,
             runs: Vec::new(),
             compared: None,
+            worst: None,
+            slow: SlowSpots::default(),
+            kept: None,
+            viewable: HashSet::new(),
+            review: None,
+            shared_worst: None,
             shortest_sent: None,
             spot: None,
             spot_is_shown: Arc::default(),
@@ -170,6 +186,7 @@ impl Window {
         window.find_ffmpeg(context);
         window.open_store();
         window.counts = Tally::load(&window.folder.join(SESSION)).unwrap_or_default().counts();
+        window.viewable = saved_runs(&window.folder).into_iter().collect();
         window.find_runs();
         window.load_icons(context);
         window
@@ -215,6 +232,12 @@ impl Window {
         }
     }
 
+    fn share_worst(&mut self) {
+        if self.shared_worst != Some(self.worst) && write_worst(&self.folder, self.worst).is_ok() {
+            self.shared_worst = Some(self.worst);
+        }
+    }
+
     fn record(&mut self, ended: Ended, at: SystemTime) {
         let finish = ended.time.filter(|_| ended.outcome == Outcome::Finished);
         let beaten = self.records.ended(ended.part_one, finish, self.known_bests());
@@ -222,7 +245,7 @@ impl Window {
         let added = self.store.as_ref().map(|store| store.add(ended, unix_seconds(at), Some(played_on(&self.config.camera))));
         self.load_attempts();
         match added {
-            Some(Ok(attempt)) if finish.is_some() => self.keep_run(attempt, finish),
+            Some(Ok(attempt)) => self.keep_run(attempt, finish.is_some()),
             Some(Err(error)) => self.problem = Some(format!("An attempt could not be saved: {error}")),
             _ => {}
         }
@@ -292,6 +315,8 @@ impl Window {
                         self.config.game_bests = Some(times);
                     }
                 }
+                Message::Slow(spots) => self.slow = spots,
+                Message::Kept(number) => self.kept = Some(number),
                 Message::Ended(ended) => {
                     self.spot = None;
                     self.record(ended, at);
@@ -367,6 +392,7 @@ impl Window {
             if page_link(ui, name, self.page == page) {
                 self.page = page;
                 self.picker = None;
+                self.review = None;
                 theme::hide_locations(ui);
             }
         }
@@ -479,6 +505,7 @@ impl eframe::App for Window {
         }
         self.save();
         self.share_bests();
+        self.share_worst();
         context.request_repaint_after(Duration::from_secs(1));
     }
 }

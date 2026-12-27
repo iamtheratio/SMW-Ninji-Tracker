@@ -9,11 +9,12 @@ use crate::level::Level;
 use crate::look::Look;
 use crate::progress::Progress;
 use crate::tally::Counts;
+use crate::timeline::SlowSpot;
 
 pub const LEVEL: &str = "level.bin";
 pub const PAGE_NAME: &str = "overlay.html";
 pub const SESSION: &str = "session.txt";
-pub const FINISHED_RUN: &str = "finished-run.bin";
+const ENDED: &str = "ended";
 const RUNS: &str = "runs";
 const LEVEL_SCRIPT: &str = "level.js";
 const PICTURES: [&str; 2] = ["level-1.bmp", "level-2.bmp"];
@@ -43,6 +44,11 @@ pub fn write_bests(folder: &Path, bests: Bests, golden: [bool; 4]) -> io::Result
     replace(&folder.join("bests.js"), &format!("bests([{}],{golden:?});\n", times.join(",")))
 }
 
+pub fn write_worst(folder: &Path, worst: Option<SlowSpot>) -> io::Result<()> {
+    let spot = worst.map_or_else(|| "null".to_owned(), |spot| spot.script());
+    replace(&folder.join("worst.js"), &format!("worst({spot});\n"))
+}
+
 pub fn write_level(folder: &Path, level: &Level) -> io::Result<()> {
     for (picture, section) in PICTURES.iter().zip(&level.sections) {
         replace_bytes(&folder.join(picture), &section.picture())?;
@@ -57,6 +63,25 @@ pub fn write_comparison(folder: &Path, level: &Level) -> io::Result<()> {
 
 pub fn run_file(folder: &Path, attempt: i64) -> PathBuf {
     folder.join(RUNS).join(format!("{attempt}.bin"))
+}
+
+pub fn ended_file(folder: &Path, number: u32) -> PathBuf {
+    folder.join(ENDED).join(format!("{number}.bin"))
+}
+
+pub fn save_ended(folder: &Path, number: u32, run: &Level) -> io::Result<()> {
+    fs::create_dir_all(folder.join(ENDED))?;
+    run.save(&ended_file(folder, number))
+}
+
+pub fn keep_ended(folder: &Path, number: u32, attempt: i64) -> io::Result<()> {
+    fs::create_dir_all(folder.join(RUNS))?;
+    fs::rename(ended_file(folder, number), run_file(folder, attempt))
+}
+
+pub fn saved_runs(folder: &Path) -> Vec<i64> {
+    let files = fs::read_dir(folder.join(RUNS)).into_iter().flatten().flatten();
+    files.filter_map(|file| file.path().file_stem()?.to_str()?.parse().ok()).collect()
 }
 
 pub fn save_run(folder: &Path, attempt: i64, run: &Level) -> io::Result<()> {

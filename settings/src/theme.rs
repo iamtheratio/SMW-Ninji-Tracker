@@ -1,3 +1,4 @@
+use std::f32::consts::{PI, TAU};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -211,41 +212,51 @@ pub fn row_button(ui: &mut Ui, text: &str) -> bool {
     ui.add(egui::Button::new(text).min_size(vec2(BUTTON, ROW))).clicked()
 }
 
-pub fn action_button(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(82.0, 24.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, text));
+fn icon_button(ui: &mut Ui, name: &str, selected: bool, lines: &[&[(f32, f32)]]) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(32.0, 24.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     let is_lit = response.hovered() || response.has_focus();
     let (color, fill) = match (selected, is_lit) {
         (true, _) => (SUNKEN, ACCENT),
         (false, true) => (INK, CONTROL_LIT),
-        (false, false) => (INK, CONTROL),
+        (false, false) => (QUIET, Color32::TRANSPARENT),
     };
     ui.painter().rect_filled(rect, 4.0, fill);
-    let words = ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.0), color);
-    let corner = rect.center() - words.mesh_bounds.center().to_vec2();
-    ui.painter().galley(corner, words, color);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    for line in lines {
+        let points = line.iter().map(|&(x, y)| rect.center() + vec2(x, y)).collect();
+        ui.painter().line(points, Stroke::new(1.5, color));
+    }
+    response.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn trash_button(ui: &mut Ui, name: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(32.0, 24.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
-    let is_lit = response.hovered() || response.has_focus();
-    if is_lit {
-        ui.painter().rect_filled(rect, 4.0, CONTROL_LIT);
-    }
-    let stroke = Stroke::new(1.5, if is_lit { INK } else { QUIET });
-    let at = |x: f32, y: f32| rect.center() + vec2(x, y);
-    for line in [
-        vec![at(-6.5, -4.0), at(6.5, -4.0)],
-        vec![at(-2.5, -4.0), at(-2.5, -7.0), at(2.5, -7.0), at(2.5, -4.0)],
-        vec![at(-5.0, -4.0), at(-4.0, 7.0), at(4.0, 7.0), at(5.0, -4.0)],
-        vec![at(-1.5, -1.0), at(-1.5, 4.0)],
-        vec![at(1.5, -1.0), at(1.5, 4.0)],
-    ] {
-        ui.painter().line(line, stroke);
-    }
-    response.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand)
+    let lines: [&[(f32, f32)]; 5] = [
+        &[(-6.5, -4.0), (6.5, -4.0)],
+        &[(-2.5, -4.0), (-2.5, -7.0), (2.5, -7.0), (2.5, -4.0)],
+        &[(-5.0, -4.0), (-4.0, 7.0), (4.0, 7.0), (5.0, -4.0)],
+        &[(-1.5, -1.0), (-1.5, 4.0)],
+        &[(1.5, -1.0), (1.5, 4.0)],
+    ];
+    icon_button(ui, name, false, &lines)
+}
+
+pub fn view_button(ui: &mut Ui, name: &str) -> egui::Response {
+    let curve =
+        |points: u8, at: fn(f32) -> (f32, f32)| (0..=points).map(|step| at(f32::from(step) / f32::from(points))).collect();
+    let lid: Vec<_> = curve(12, |along| (along * 16.0 - 8.0, -5.5 * (along * PI).sin()));
+    let under: Vec<_> = lid.iter().map(|&(x, y)| (x, -y)).collect();
+    let pupil: Vec<_> = curve(12, |along| (2.2 * (along * TAU).cos(), 2.2 * (along * TAU).sin()));
+    icon_button(ui, name, false, &[&lid, &under, &pupil])
+}
+
+pub fn compare_button(ui: &mut Ui, name: &str, selected: bool) -> egui::Response {
+    let lines: [&[(f32, f32)]; 4] = [
+        &[(-7.0, -3.5), (7.0, -3.5)],
+        &[(3.5, -7.0), (7.0, -3.5), (3.5, 0.0)],
+        &[(7.0, 3.5), (-7.0, 3.5)],
+        &[(-3.5, 0.0), (-7.0, 3.5), (-3.5, 7.0)],
+    ];
+    icon_button(ui, name, selected, &lines)
 }
 
 pub fn main_button(ui: &mut Ui, text: &str) -> bool {

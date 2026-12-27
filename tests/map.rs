@@ -1,6 +1,8 @@
 use std::fs;
 
+use ninji_tracker::control::Message;
 use ninji_tracker::level::{Level, SEEN, Section, Step};
+use ninji_tracker::overlay::{keep_ended, run_file, save_ended, saved_runs};
 
 fn section() -> Section {
     let step = |time, x| Step { time, camera: (0, 0), mario: Some((x, 50)) };
@@ -76,4 +78,26 @@ fn a_finished_run_can_be_raced_on_the_same_level() {
     lost.sections[1].path.drain(10..80);
     assert!(!lost.is_whole_run());
     assert!(!Level { total: 1400, ..faster }.is_whole_run());
+}
+
+#[test]
+fn an_unfinished_attempt_is_kept_and_fits_only_its_own_map() {
+    let folder = std::env::temp_dir().join(format!("ninji-ended-{}", std::process::id()));
+    let mut level = run(1000, 0);
+    for section in &mut level.sections {
+        section.width = 600;
+    }
+    let mut short = run(1000, 0);
+    short.sections[1].path.clear();
+    short.sections[0].path.truncate(20);
+    save_ended(&folder, 3, &short).unwrap();
+    assert_eq!(Message::read(&Message::kept(3)), Some(Message::Kept(3)));
+    keep_ended(&folder, 3, 41).unwrap();
+    assert_eq!(saved_runs(&folder), [41]);
+    let kept = Level::load(&run_file(&folder, 41)).unwrap();
+    assert_eq!(kept, short);
+    assert!(level.holds(&kept) && !kept.is_whole_run());
+    assert!(!level.holds(&run(1000, 200)));
+    assert!(!level.holds(&run(1400, 0)));
+    fs::remove_dir_all(folder).unwrap();
 }

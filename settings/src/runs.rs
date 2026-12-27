@@ -1,11 +1,10 @@
-use std::fs;
-
 use eframe::egui::{self, Ui};
 use ninji_tracker::attempts::Outcome;
 use ninji_tracker::config::Against;
 use ninji_tracker::control::Command;
 use ninji_tracker::level::Level;
-use ninji_tracker::overlay::{FINISHED_RUN, run_file, save_run};
+use ninji_tracker::overlay::{keep_ended, run_file, save_run};
+use ninji_tracker::timeline::worst;
 use ninji_tracker::timer::clock;
 
 use crate::Window;
@@ -40,27 +39,41 @@ impl Window {
     pub fn find_runs(&mut self) {
         let Some(known) = &self.level else {
             self.runs.clear();
+            self.worst = None;
             return;
         };
         let finished = self.attempts.iter().filter(|attempt| attempt.outcome == Outcome::Finished);
         let saved = finished.filter_map(|attempt| {
             let run = Level::load(&run_file(&self.folder, attempt.id))?;
-            known.recorded.is_same_level(&run).then_some((attempt.id, run.total))
+            (run.is_whole_run() && known.recorded.is_same_level(&run)).then_some((attempt.id, run.total))
         });
         self.runs = saved.collect();
+        self.find_worst();
     }
 
-    pub fn keep_run(&mut self, attempt: i64, finish: Option<u32>) {
-        let file = self.folder.join(FINISHED_RUN);
-        if let Some(run) = Level::load(&file).filter(|run| Some(run.total) == finish) {
-            self.save_run(attempt, &run);
+    fn find_worst(&mut self) {
+        let latest = self.runs.last().and_then(|&(attempt, _)| Level::load(&run_file(&self.folder, attempt)));
+        self.worst = self.level.as_ref().zip(latest).and_then(|(known, run)| worst(&run, &known.level));
+    }
+
+    pub fn keep_run(&mut self, attempt: i64, is_finish: bool) {
+        let Some(number) = self.kept.take() else { return };
+        match keep_ended(&self.folder, number, attempt) {
+            Ok(()) => {
+                self.viewable.insert(attempt);
+            }
+            Err(error) => self.problem = Some(format!("That run could not be saved: {error}")),
         }
-        drop(fs::remove_file(file));
+        if is_finish {
+            self.find_runs();
+        }
     }
 
     fn save_run(&mut self, attempt: i64, run: &Level) {
         if let Err(error) = save_run(&self.folder, attempt, run) {
             self.problem = Some(format!("That run could not be saved for comparing: {error}"));
+        } else {
+            self.viewable.insert(attempt);
         }
         self.find_runs();
     }
@@ -105,6 +118,7 @@ impl Window {
         known.level.follow_run(run.as_ref().unwrap_or(&known.recorded));
         self.line.clear();
         self.compared = Some(chosen);
+        self.find_worst();
         self.send(Command::Compare(chosen));
     }
 

@@ -8,6 +8,7 @@ use ninji_tracker::icons::{self, IMAGE_KINDS, Icon};
 use ninji_tracker::level::{Level, SCREEN, Section};
 use ninji_tracker::overlay::{LEVEL, remove_level};
 use ninji_tracker::recording::background;
+use ninji_tracker::timeline::SlowSpots;
 use ninji_tracker::timer::clock;
 
 use crate::Window;
@@ -206,6 +207,9 @@ impl Window {
         self.spot = None;
         self.line.clear();
         self.runs.clear();
+        self.worst = None;
+        self.review = None;
+        self.slow = SlowSpots::default();
         self.problem = None;
         self.restart(context);
         remove_level(&self.folder);

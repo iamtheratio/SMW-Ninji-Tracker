@@ -1,11 +1,14 @@
 use std::fmt::Write;
 
-use crate::level::{Level, SCREEN, Section, Step};
+use crate::level::{Level, SCREEN, Section, Step, is_leap};
 use crate::scene::{Guide, View};
+use crate::timeline::{SlowSpots, slow_spots};
 use crate::timer::{self, Place, Row};
 
 const KEPT_ENDS: usize = 40;
 const PAST_THE_START: i32 = 16;
+const BETWEEN_LOOKS: u32 = 40;
+const JUST_STARTED: u32 = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spot {
@@ -45,6 +48,8 @@ pub struct Progress {
     furthest: i32,
     split: Option<u32>,
     ends: Vec<(usize, i32, i32)>,
+    slow: SlowSpots,
+    looked: u32,
 }
 
 impl Progress {
@@ -52,13 +57,25 @@ impl Progress {
         let rival = level.run();
         let run = vec![Section::default(); rival.sections.len()];
         let guides = level.sections.into_iter().map(Guide::new).collect();
-        Self { guides, key: rival.key(), rival, run, spot: None, furthest: 0, split: None, ends: Vec::new() }
+        Self {
+            guides,
+            key: rival.key(),
+            rival,
+            run,
+            spot: None,
+            furthest: 0,
+            split: None,
+            ends: Vec::new(),
+            slow: SlowSpots::default(),
+            looked: 0,
+        }
     }
 
     pub fn compare(&mut self, rival: Level) {
         if rival.sections.len() == self.guides.len() {
             self.key = rival.key();
             self.rival = rival;
+            self.slow = SlowSpots::default();
         }
     }
 
@@ -66,12 +83,23 @@ impl Progress {
         Some(Level { total, sections: self.run.clone() }).filter(Level::is_whole_run)
     }
 
+    pub fn ran(&self, total: u32) -> Option<Level> {
+        let has_begun = self.spot.is_some() && self.run.iter().any(|section| !section.path.is_empty());
+        has_begun.then(|| Level { total, sections: self.run.clone() })
+    }
+
     pub fn spot(&self) -> Option<Spot> {
         self.spot
     }
 
+    pub fn slow(&self) -> SlowSpots {
+        self.slow
+    }
+
     pub fn end(&mut self, is_shown: bool) -> Option<Spot> {
         let ended = self.spot.take();
+        self.slow = SlowSpots::default();
+        self.looked = 0;
         if let Some(Spot { section, x, y, .. }) = ended.filter(|_| is_shown) {
             self.ends.push((section, x, y));
             self.ends.drain(..self.ends.len().saturating_sub(KEPT_ENDS));
@@ -88,11 +116,21 @@ impl Progress {
             before.is_some() && before == self.split
         };
         let section = usize::from(part_two).min(self.guides.len().saturating_sub(1));
+        let is_entering = section > 0 && self.spot.is_none_or(|spot| spot.section != section);
+        if is_entering && self.split == Some(time) {
+            return;
+        }
         let Some(guide) = self.guides.get_mut(section) else {
             return;
         };
+        let mut gap = self.spot.and_then(|spot| spot.gap);
         if self.spot.is_none_or(|spot| spot.section != section || spot.time > time) {
             guide.begin();
+            if section == 0 {
+                gap = (time <= JUST_STARTED).then_some(0);
+                self.slow = SlowSpots::default();
+                self.looked = 0;
+            }
             for old in &mut self.run[section..] {
                 old.path.clear();
             }
@@ -101,13 +139,20 @@ impl Progress {
         let Some((x, y)) = guide.follow(View::new(color, place), time) else {
             return;
         };
-        let mut gap = self.spot.and_then(|spot| spot.gap);
+        let before = self.spot.filter(|spot| spot.section == section && spot.time <= time);
+        if before.is_some_and(|spot| is_leap((spot.time, spot.x), (time, x))) {
+            self.furthest = self.furthest.max(x + PAST_THE_START);
+        }
         if x > self.furthest {
             self.furthest = x;
-            gap = self.rival.sections[section].time_at(x).map(|best| time as i32 - best as i32).or(gap);
+            gap = self.rival.sections[section].passed_at(x).map(|best| time as i32 - best as i32).or(gap);
         }
         self.run[section].path.push(Step { time, camera: guide.camera().unwrap_or_default(), mario: Some((x, y)) });
         self.spot = Some(Spot { section, x, y, time, gap });
+        if time >= self.looked + BETWEEN_LOOKS {
+            self.looked = time;
+            self.slow = slow_spots(&Level { total: time, sections: self.run.clone() }, &self.rival);
+        }
     }
 
     pub fn script(&self) -> String {
@@ -120,7 +165,8 @@ impl Progress {
             None => write!(text, "null"),
         };
         let ends: Vec<String> = self.ends.iter().map(|(section, x, y)| format!("[{section},{x},{y}]")).collect();
-        let _ = write!(text, ",\"ends\":[{}]}});", ends.join(","));
+        let slow: Vec<String> = self.slow.iter().flatten().map(|spot| spot.script()).collect();
+        let _ = write!(text, ",\"ends\":[{}],\"slow\":[{}]}});", ends.join(","), slow.join(","));
         text + "\n"
     }
 }

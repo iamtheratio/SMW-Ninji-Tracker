@@ -9,15 +9,29 @@ use ninji_tracker::timer::clock;
 
 use crate::Window;
 use crate::store::{self, Attempt, Format};
-use crate::theme::{ACCENT, INK, QUIET, SUNKEN, action_button, choice, main_button, note, section, title, trash_button};
+use crate::theme::{
+    ACCENT, INK, QUIET, SUNKEN, choice, compare_button, main_button, note, section, title, trash_button, view_button,
+};
 
 const ROW: f32 = 36.0;
-const WIDTHS: [f32; 9] = [68.0, 66.0, 162.0, 120.0, 64.0, 64.0, 64.0, 60.0, 110.0];
+const WIDTHS: [f32; 9] = [62.0, 60.0, 150.0, 110.0, 54.0, 54.0, 60.0, 56.0, 96.0];
+const FIRST_TO_HIDE: [usize; 4] = [5, 1, 8, 2];
+const EDGE: f32 = 12.0;
+const ACTIONS: f32 = 136.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Filter {
     outcome: Option<Outcome>,
     this_session: bool,
+}
+
+fn hidden(room: f32) -> &'static [usize] {
+    let needed = |count: &usize| {
+        let saved: f32 = FIRST_TO_HIDE[..*count].iter().map(|&column| WIDTHS[column]).sum();
+        EDGE + WIDTHS.iter().sum::<f32>() + ACTIONS - saved
+    };
+    let count = (0..FIRST_TO_HIDE.len()).find(|count| needed(count) <= room).unwrap_or(FIRST_TO_HIDE.len());
+    &FIRST_TO_HIDE[..count]
 }
 
 fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 9], action: impl FnOnce(&mut Ui)) {
@@ -27,8 +41,12 @@ fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 9], action: impl FnOnce(&m
     }
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
     inside.spacing_mut().item_spacing.x = 0.0;
-    inside.add_space(12.0);
-    for (text, width) in texts.into_iter().zip(WIDTHS) {
+    inside.add_space(EDGE);
+    let hidden = hidden(rect.width());
+    for (column, (text, width)) in texts.into_iter().zip(WIDTHS).enumerate() {
+        if hidden.contains(&column) {
+            continue;
+        }
         inside.allocate_ui_with_layout(vec2(width, ROW), Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_width(width);
             ui.add(egui::Label::new(text).truncate());
@@ -39,6 +57,10 @@ fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 9], action: impl FnOnce(&m
 
 impl Window {
     pub fn history(&mut self, ui: &mut Ui) {
+        if self.review.is_some() {
+            self.show_review(ui);
+            return;
+        }
         title(ui, "Attempts");
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -103,7 +125,7 @@ impl Window {
             ui.label("No attempts here yet.");
             return;
         }
-        let (mut removing, mut comparing) = (None, None);
+        let (mut removing, mut comparing, mut viewing) = (None, None, None);
         let compared = self.chosen_run();
         egui::Frame::new().fill(SUNKEN).corner_radius(4).show(ui, |ui| {
             cells(ui, false, store::COLUMNS.map(|name| RichText::new(name).strong().color(INK)), |_| {});
@@ -127,16 +149,21 @@ impl Window {
                     quiet(attempt.source.clone().unwrap_or_else(|| "-".to_owned())),
                 ];
                 cells(ui, index % 2 == 1, texts, |ui| {
-                    ui.add_space(12.0);
+                    ui.add_space(EDGE);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if trash_button(ui, "Remove").clicked() {
                         removing = Some(attempt.clone());
+                    }
+                    let can_view = self.viewable.contains(&attempt.id);
+                    let button = ui.add_enabled(can_view, |ui: &mut Ui| view_button(ui, "View"));
+                    if button.on_disabled_hover_text("The path of this attempt wasn't saved.").clicked() {
+                        viewing = Some(attempt.id);
                     }
                     if attempt.outcome == Outcome::Finished {
                         let chosen = compared == Some(attempt.id);
                         let is_saved = self.runs.iter().any(|&(run, _)| run == attempt.id);
                         let name = if chosen { "Comparing" } else { "Compare" };
-                        let button = ui.add_enabled(is_saved, |ui: &mut Ui| action_button(ui, name, chosen));
+                        let button = ui.add_enabled(is_saved, |ui: &mut Ui| compare_button(ui, name, chosen));
                         if button.on_disabled_hover_text("The path of this run wasn't saved on the current map.").clicked() {
                             comparing = Some(attempt.id);
                         }
@@ -146,6 +173,9 @@ impl Window {
         });
         if removing.is_some() {
             self.removing = removing;
+        }
+        if let Some(attempt) = viewing {
+            self.open_review(attempt);
         }
         if let Some(attempt) = comparing {
             self.config.against = Against::Attempt(attempt);
@@ -202,6 +232,21 @@ impl Window {
             rfd::FileDialog::new().add_filter(ending, &[ending]).set_file_name(format!("Ninji Attempts.{ending}")).save_file();
         if let Some(Err(error)) = chosen.map(|file| fs::write(file, text)) {
             self.problem = Some(format!("The export could not be saved: {error}"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_make_room_for_the_buttons() {
+        assert!(hidden(938.0).is_empty());
+        assert_eq!(hidden(849.0), [5]);
+        for room in 490..1000 {
+            let kept = WIDTHS.iter().enumerate().filter(|(column, _)| !hidden(room as f32).contains(column));
+            assert!(EDGE + kept.map(|(_, width)| width).sum::<f32>() + ACTIONS <= room as f32);
         }
     }
 }

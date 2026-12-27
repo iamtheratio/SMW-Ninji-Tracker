@@ -40,6 +40,12 @@ On the **Compare** page, pick who you're racing:
 
 Your overlay shows both icons on the level and how far ahead or behind you are. Green means you're ahead.
 
+Red bands mark where this run is losing time, how much, and why: Stopped, Turned Back or Slower. New lost time is gray for one screen first, so a slow setup that pays off is not marked red. The bands clear when you reset. The gray band marks the worst spot of your last finish.
+
+## Look back at an attempt
+
+Press the eye icon next to any attempt on the **Attempts** page, or **Last Run** on the **Live** page. You see the whole level with your path, the pace chart and your slowest spots, and you can scroll through it while you keep playing.
+
 Playing a new level? Press **Start New Level** on the same page. The tracker draws the new map from your next finish.
 
 ## Watch two runs side by side

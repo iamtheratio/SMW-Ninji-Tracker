@@ -26,6 +26,7 @@ const WORTHY: f32 = 6.0;
 const SKIPPED_FRAME: f32 = 12.0;
 const STILL: u32 = 12;
 const JUMP: f32 = 40.0;
+const ONE_STEP: f32 = 24.0;
 
 pub struct View {
     colors: Vec<[u8; 3]>,
@@ -40,6 +41,31 @@ fn terrain([red, green, blue]: [u8; 3]) -> u8 {
     }
     let value = (red - blue).clamp(0, 200) * 3 / 5 + 60 + (green - red).clamp(0, 120);
     value.clamp(1, 255) as u8
+}
+
+fn mark(&[red, green, blue]: &[u8; 3]) -> u8 {
+    let hat = red > 160 && green < 85 && i32::from(blue) > i32::from(green) + 8 && blue < 115;
+    let outline = red > 80 && red < 150 && green < 35 && blue < 40;
+    let skin = red > 225 && green > 165 && green < 225 && blue > 150 && blue < 215;
+    (u8::from(hat) * FIXED[0]) | (u8::from(outline) * FIXED[1]) | (u8::from(skin) * FIXED[2])
+}
+
+fn scenery(section: &Section) -> Vec<u8> {
+    let (width, height) = (section.width, section.height);
+    let mut marks = vec![0; width * height];
+    for (index, (color, &flags)) in section.colors.iter().zip(&section.flags).enumerate() {
+        let found = (mark(color) | flags) & !SEEN;
+        if found == 0 {
+            continue;
+        }
+        let (row, column) = (index / width, index % width);
+        for y in row.saturating_sub(1)..(row + 2).min(height) {
+            for x in column.saturating_sub(1)..(column + 2).min(width) {
+                marks[y * width + x] |= found;
+            }
+        }
+    }
+    marks
 }
 
 impl View {
@@ -64,12 +90,6 @@ impl View {
     }
 
     fn marks(&self) -> Vec<u8> {
-        let mark = |&[red, green, blue]: &[u8; 3]| {
-            let hat = red > 160 && green < 85 && i32::from(blue) > i32::from(green) + 8 && blue < 115;
-            let outline = red > 80 && red < 150 && green < 35 && blue < 40;
-            let skin = red > 225 && green > 165 && green < 225 && blue > 150 && blue < 215;
-            (u8::from(hat) * FIXED[0]) | (u8::from(outline) * FIXED[1]) | (u8::from(skin) * FIXED[2])
-        };
         self.colors.iter().map(mark).collect()
     }
 
@@ -431,11 +451,13 @@ impl Builder {
 
 pub struct Guide {
     section: Section,
+    scenery: Vec<u8>,
     terrain: Vec<i16>,
     camera: Option<(i32, i32)>,
     speed: i32,
     mario: Option<(Candidate, u32)>,
     is_seen: bool,
+    doubted: Option<[(i32, i32); 2]>,
 }
 
 const GOOD: f32 = 14.0;
@@ -445,7 +467,8 @@ impl Guide {
     pub fn new(section: Section) -> Self {
         let known = |(&ground, &flags): (&u8, &u8)| if flags & SEEN == 0 { UNSEEN } else { i16::from(ground) };
         let terrain = section.ground.iter().zip(&section.flags).map(known).collect();
-        Self { section, terrain, camera: None, speed: 0, mario: None, is_seen: false }
+        let scenery = scenery(&section);
+        Self { section, scenery, terrain, camera: None, speed: 0, mario: None, is_seen: false, doubted: None }
     }
 
     pub fn camera(&self) -> Option<(i32, i32)> {
@@ -459,6 +482,7 @@ impl Guide {
             self.section.path.iter().find_map(|step| step.mario.map(|(x, y)| (Candidate { score: 0.0, x, y }, step.time)));
         self.mario = start;
         self.is_seen = false;
+        self.doubted = None;
     }
 
     pub fn follow(&mut self, view: View, time: u32) -> Option<(i32, i32)> {
@@ -480,7 +504,7 @@ impl Guide {
             let (column, row) = (x + (index % VIEW_WIDTH) as i32, y + (index / VIEW_WIDTH) as i32);
             let inside = column >= 0 && row >= 0 && column < self.section.width as i32 && row < self.section.height as i32;
             if inside {
-                *mark &= !self.section.flags[row as usize * self.section.width + column as usize];
+                *mark &= !self.scenery[row as usize * self.section.width + column as usize];
             }
         }
         let worth = |option: &Candidate| match self.mario {
@@ -490,10 +514,26 @@ impl Guide {
             None => option.score,
         };
         let options = candidates(&marks, (x, y));
-        let chosen = options.into_iter().max_by(|a, b| worth(a).total_cmp(&worth(b))).filter(|option| worth(option) > 10.0);
+        let is_near =
+            |option: &Candidate| self.mario.is_none_or(|(before, _)| apart((option.x, option.y), (before.x, before.y)) <= JUMP);
+        let likely = |options: &mut dyn Iterator<Item = Candidate>| {
+            options.max_by(|a, b| worth(a).total_cmp(&worth(b))).filter(|option| worth(option) > 10.0)
+        };
+        let near = likely(&mut options.iter().copied().filter(is_near));
+        let chosen = near.or_else(|| {
+            let far = likely(&mut options.iter().copied())?;
+            let here = (far.x, far.y);
+            let first = match self.doubted {
+                Some([first, latest]) if apart(here, latest) <= ONE_STEP => first,
+                _ => here,
+            };
+            self.doubted = Some([first, here]);
+            (apart(here, first) > STILL as f32).then_some(far)
+        });
         if let Some(chosen) = chosen {
             self.mario = Some((chosen, time));
             self.is_seen = true;
+            self.doubted = None;
         }
         self.mario.filter(|_| self.is_seen).map(|(mario, _)| (mario.x, mario.y))
     }

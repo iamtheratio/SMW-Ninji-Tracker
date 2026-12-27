@@ -9,9 +9,14 @@ const LARGEST_SIDE: usize = 16_384;
 const LARGEST_PIXELS: usize = 8_000_000;
 const LARGEST_PATH: usize = 100_000;
 pub const SCREEN: i32 = 256;
+const PASSING: u32 = 12;
 
 pub const SEEN: u8 = 1;
 pub const FIXED: [u8; 3] = [2, 4, 8];
+
+pub fn is_leap(before: (u32, i32), after: (u32, i32)) -> bool {
+    after.1 - before.1 > 16 + 4 * after.0.abs_diff(before.0) as i32
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Step {
@@ -131,6 +136,20 @@ impl Section {
         None
     }
 
+    pub fn passed_at(&self, x: i32) -> Option<u32> {
+        let places = || self.path.iter().filter_map(|step| Some((step.time, step.mario?.0)));
+        let (arrived, ahead) = places().find(|&(_, here)| here >= x)?;
+        let (left, behind) = places().rfind(|&(_, here)| here <= x)?;
+        if arrived.abs_diff(left) > PASSING || is_leap((left, behind), (arrived, ahead)) {
+            return None;
+        }
+        if arrived <= left || ahead == behind {
+            return Some(arrived);
+        }
+        let share = (x - behind) as f32 / (ahead - behind) as f32;
+        Some(left + ((arrived - left) as f32 * share).round() as u32)
+    }
+
     pub fn mario_at(&self, time: u32) -> Option<(i32, i32)> {
         let next = self.path.partition_point(|step| step.time <= time);
         let earlier = self.path[..next].iter().rev().find_map(|step| step.mario);
@@ -164,6 +183,15 @@ impl Level {
             ends(ours).zip(ends(theirs)).is_some_and(|(a, b)| a.0.abs_diff(b.0) <= NEAR && a.1.abs_diff(b.1) <= NEAR)
         };
         self.sections.len() == run.sections.len() && self.sections.iter().zip(&run.sections).all(near)
+    }
+
+    pub fn holds(&self, run: &Self) -> bool {
+        let fits = |(ours, theirs): (&Section, &Section)| {
+            theirs.path.iter().filter_map(|step| step.mario).all(|(x, _)| x <= ours.width as i32)
+        };
+        let start = |level: &Self| level.sections.first()?.path.iter().find_map(|step| step.mario);
+        let is_near = start(self).zip(start(run)).is_some_and(|(ours, theirs)| ours.0.abs_diff(theirs.0) <= NEAR);
+        is_near && self.sections.len() == run.sections.len() && self.sections.iter().zip(&run.sections).all(fits)
     }
 
     pub fn is_whole_run(&self) -> bool {

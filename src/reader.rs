@@ -15,13 +15,14 @@ use crate::files::{numbers, read_or_set_aside, replace};
 use crate::level::Level;
 use crate::library::{Moment, recordings_of};
 use crate::mapper::Mapper;
-use crate::overlay::{FINISHED_RUN, LEVEL, Overlay, SESSION, run_file, write_comparison, write_level};
+use crate::overlay::{LEVEL, Overlay, SESSION, run_file, save_ended, write_comparison, write_level};
 use crate::progress::{Progress, Spot};
 use crate::recording::{Arrival, Follower, Frame, Source};
 use crate::replay::{self, Replay};
 use crate::study::Study;
 use crate::tally::Tally;
 use crate::timeline::FRAMES_PER_SECOND;
+use crate::timeline::SlowSpots;
 use crate::timer::{self, Place, clock};
 
 const RETRY: Duration = Duration::from_secs(3);
@@ -171,6 +172,8 @@ struct Session<'a> {
     reported: Option<Report>,
     progress: Progress,
     shown: Option<Spot>,
+    slow: SlowSpots,
+    kept: u32,
     drawn: Instant,
 }
 
@@ -217,6 +220,8 @@ impl<'a> Session<'a> {
             reported: None,
             progress,
             shown: None,
+            slow: SlowSpots::default(),
+            kept: 0,
             drawn: Instant::now(),
         })
     }
@@ -257,11 +262,12 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    fn keep_run(&self, total: u32) {
-        let file = self.folder.join(FINISHED_RUN);
-        if self.progress.finished(total).is_none_or(|run| run.save(&file).is_err()) {
-            drop(fs::remove_file(file));
+    fn keep_run(&mut self, run: &Level) -> io::Result<()> {
+        self.kept += 1;
+        if save_ended(&self.folder, self.kept, run).is_ok() {
+            writeln!(io::stdout(), "{}", Message::kept(self.kept))?;
         }
+        Ok(())
     }
 
     fn report(&mut self, status: Status) -> io::Result<()> {
@@ -283,6 +289,10 @@ impl<'a> Session<'a> {
             self.overlay.show_progress(&self.progress);
             if let Some(spot) = spot {
                 writeln!(io::stdout(), "{}", spot.line())?;
+            }
+            if self.progress.slow() != self.slow {
+                self.slow = self.progress.slow();
+                writeln!(io::stdout(), "{}", Message::slow(&self.slow))?;
             }
         }
         Ok(())
@@ -338,6 +348,7 @@ impl<'a> Session<'a> {
                 let _ = replace(&self.place_file, &format!("{}\n{place}", self.seen_as));
             }
             let is_real = ending.is_some_and(|ending| self.tally.is_real(&ending));
+            let ran = ending.filter(|_| is_real).and_then(|ending| self.progress.ran(ending.time));
             let reached = ending.and_then(|_| self.progress.end(is_real));
             if let (Some(place), Some(time), 0) = (self.place, watcher.running(), watcher.frame() % 2) {
                 self.progress.follow(&frame.gray, &frame.color, place, time);
@@ -354,10 +365,10 @@ impl<'a> Session<'a> {
             self.draw(ending.is_some())?;
             self.tally.advance(watcher.frame(), ending, watcher.running());
             if let Some(ending) = ending {
-                if ending.outcome == Outcome::Finished {
-                    self.keep_run(ending.time);
-                }
                 if is_real && !self.tally.paused() {
+                    if let Some(ran) = &ran {
+                        self.keep_run(ran)?;
+                    }
                     writeln!(io::stdout(), "{}", Message::ended(ending, reached))?;
                 }
                 self.save();

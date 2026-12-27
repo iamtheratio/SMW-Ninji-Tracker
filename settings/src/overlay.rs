@@ -195,6 +195,8 @@ impl Window {
             known,
             spot: self.spot,
             line: &self.line,
+            worst: self.worst,
+            slow: self.slow,
             icons: [self.icon(0), self.icon(1)],
         });
         draw(

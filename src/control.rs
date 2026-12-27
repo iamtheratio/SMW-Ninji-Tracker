@@ -3,6 +3,7 @@ use crate::bests::{self, GameBests};
 use crate::files::numbers;
 use crate::progress::Spot;
 use crate::tally::{Counts, Tally};
+use crate::timeline::{SlowSpots, read_spots, write_spots};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -134,6 +135,8 @@ pub enum Message {
     Spot(Spot),
     Bests(GameBests),
     Split(u32),
+    Slow(SlowSpots),
+    Kept(u32),
     Map,
 }
 
@@ -152,6 +155,14 @@ impl Message {
         format!("split,{part_one}")
     }
 
+    pub fn slow(spots: &SlowSpots) -> String {
+        format!("slow,{}", write_spots(spots))
+    }
+
+    pub fn kept(number: u32) -> String {
+        format!("kept,{number}")
+    }
+
     pub const MAP: &str = "map";
 
     pub fn read(line: &str) -> Option<Self> {
@@ -160,6 +171,12 @@ impl Message {
         }
         if let Some(part_one) = line.strip_prefix("split,") {
             return part_one.parse().ok().map(Self::Split);
+        }
+        if let Some(number) = line.strip_prefix("kept,") {
+            return number.parse().ok().map(Self::Kept);
+        }
+        if let Some(spots) = line.strip_prefix("slow,") {
+            return read_spots(spots).map(Self::Slow);
         }
         if let Some(times) = line.strip_prefix("bests,") {
             return bests::parse(times).map(Self::Bests);

@@ -44,11 +44,13 @@ canvas { display: block; }
 <script>
 const AHEAD = '#4ade80';
 const BEHIND = '#ff5c6c';
+const QUIET = '#8892b0';
 const SCREEN = 256;
+const WOBBLE = 2;
 const DELAY = 110;
 const BESTS = ['part-one', 'part-two', 'sum-of-best', 'full-run'];
 const byId = (id) => document.getElementById(id);
-const state = { look: null, level: null, wanted: 0, spot: null, ends: [], line: [], icons: [null, null], trail: [], pictures: [], scale: 0, starts: [], length: 0, stale: true, drawn: '' };
+const state = { look: null, level: null, wanted: 0, spot: null, worst: null, slow: [], ends: [], line: [], paces: [], icons: [null, null], trail: [], pictures: [], scale: 0, starts: [], length: 0, stale: true, drawn: '' };
 const applied = {};
 
 function unchanged(name, chosen) {
@@ -158,10 +160,39 @@ function icons(chosen) {
   });
 }
 
+function settle(line, over) {
+  const reach = Math.max(...line.map(([, x]) => x));
+  let kept = line[0]?.[2] ?? 0;
+  return line.map(([section, x, gap], index) => {
+    const open = reach - x < SCREEN;
+    if (gap <= kept) {
+      kept = gap;
+      return { section, x, gap, settled: true };
+    }
+    let lowest = gap;
+    for (let next = index; next < line.length && line[next][1] - x <= SCREEN; next += 1) lowest = Math.min(lowest, line[next][2]);
+    if (open && !over && lowest > kept) return { section, x, gap, settled: gap <= kept + WOBBLE };
+    kept = Math.max(kept, lowest);
+    return { section, x, gap: kept, settled: true };
+  });
+}
+
+function pace(over) {
+  const latest = state.line.at(-1)?.[0] ?? 0;
+  const of = (section) => settle(state.line.filter(([where]) => where === section), over || section < latest);
+  state.paces = [0, 1].flatMap(of);
+}
+
+const tone = (gap) => (state.paces.at(-1)?.settled === false ? QUIET : gap > 0 ? BEHIND : AHEAD);
+
 function at(progress) {
   state.wanted = progress.level;
   if (!unchanged('ends', progress.ends)) {
     state.ends = progress.ends;
+    state.stale = true;
+  }
+  if (!unchanged('slow', progress.slow)) {
+    state.slow = progress.slow;
     state.stale = true;
   }
   const { spot } = progress;
@@ -179,7 +210,17 @@ function at(progress) {
       state.stale = true;
     }
   }
+  if (!unchanged('pace', [state.line.length, state.line[0], state.line.at(-1), !spot])) {
+    pace(!spot);
+    state.stale = true;
+  }
   state.spot = spot;
+}
+
+function worst(found) {
+  if (unchanged('worst', found)) return;
+  state.worst = found;
+  state.stale = true;
 }
 
 function current(now) {
@@ -235,16 +276,33 @@ function rivalAt(time) {
   return { section: index, x, y };
 }
 
+function bands() {
+  const known = (found) => found && found.section < state.level.sections.length;
+  const near = (one, other) => one.section === other.section && one.from < other.to && other.from < one.to;
+  const text = ({ loss, why }) => `+${(loss / 100).toFixed(2)} ${why}`;
+  const current = state.slow.filter(known);
+  const last = [state.worst].filter((found) => known(found) && !current.some((spot) => near(spot, found)));
+  return [
+    ...last.map((spot) => ({ ...spot, color: QUIET, text: `Last Finish ${text(spot)}` })),
+    ...current.map((spot) => ({ ...spot, color: BEHIND, text: text(spot) })),
+  ];
+}
+
+function placing(spot, width, scale) {
+  const { starts, length, level: { sections } } = state;
+  const center = (starts[spot?.section ?? 0] + (spot?.x ?? sections[0].path[0]?.[1] ?? 0)) * scale;
+  const left = Math.max(0, Math.min(center - width * 0.4, length * scale - width));
+  return (section, x) => (starts[section] + x) * scale - left;
+}
+
 function drawMap(spot) {
   const canvas = byId('map');
   const context = canvas.getContext('2d');
   const { sections } = state.level;
-  const { scale, starts } = state;
+  const { scale } = state;
   context.clearRect(0, 0, canvas.width, canvas.height);
   if (!sections.length || (spot && spot.section >= sections.length)) return;
-  const center = (starts[spot?.section ?? 0] + (spot?.x ?? sections[0].path[0]?.[1] ?? 0)) * scale;
-  const left = Math.max(0, Math.min(center - canvas.width * 0.4, state.length * scale - canvas.width));
-  const place = (section, x) => (starts[section] + x) * scale - left;
+  const place = placing(spot, canvas.width, scale);
   context.imageSmoothingEnabled = scale < 1;
   const label = Math.max(10, Math.min(16, canvas.height * 0.14));
   context.font = `700 ${label}px "${state.look.font}", sans-serif`;
@@ -266,6 +324,28 @@ function drawMap(spot) {
       context.fillText(String(screen + 1), x + 6, 3);
     }
   });
+  const written = [];
+  for (const band of bands()) {
+    const [from, to] = [band.from, band.to].map((x) => place(band.section, x));
+    context.fillStyle = `${band.color}59`;
+    context.fillRect(from, 0, to - from, canvas.height);
+    context.fillStyle = band.color;
+    for (const edge of [from, to]) context.fillRect(edge - 1, 0, 2, canvas.height);
+    const middle = (from + to) / 2;
+    const half = context.measureText(band.text).width / 2 + 4;
+    let row = 0;
+    while (written.some((other) => other.row === row && Math.abs(other.middle - middle) < other.half + half)) row += 1;
+    written.push({ row, middle, half });
+    const bottom = canvas.height - 3 - row * (label + 3);
+    context.textAlign = 'center';
+    context.textBaseline = 'bottom';
+    context.lineWidth = 4;
+    context.strokeStyle = 'rgb(10 25 47 / 85%)';
+    context.strokeText(band.text, middle, bottom);
+    context.fillStyle = '#e6f1ff';
+    context.fillText(band.text, middle, bottom);
+    context.textAlign = 'left';
+  }
   const size = state.look.iconSize;
   for (const [where, x, y] of state.ends) {
     if (where >= sections.length) continue;
@@ -284,24 +364,29 @@ function drawMap(spot) {
   const rival = rivalAt(spot?.time ?? 0);
   if (rival) mark(context, state.icons[1], place(rival.section, rival.x), rival.y * scale, size, null);
   const here = spot ?? rival;
-  if (here) mark(context, state.icons[0], place(here.section, here.x), here.y * scale, size, (spot?.gap ?? 0) > 0 ? BEHIND : AHEAD);
+  if (here) mark(context, state.icons[0], place(here.section, here.x), here.y * scale, size, tone(spot?.gap ?? 0));
 }
 
-function drawChart() {
+function drawChart(spot) {
   const canvas = byId('chart');
   const context = canvas.getContext('2d');
   const { sections } = state.level;
-  const { starts, length } = state;
   const { width, height } = canvas;
   context.clearRect(0, 0, width, height);
-  const across = (section, x) => ((starts[section] + x) / length) * width;
-  const most = Math.max(50, ...state.line.map(([, , gap]) => Math.abs(gap)));
+  if (!sections.length || (spot && spot.section >= sections.length)) return;
+  const across = placing(spot, width, byId('map').hidden ? width / state.length : state.scale);
+  const most = Math.max(50, ...state.paces.map(({ gap }) => Math.abs(gap)));
   const middle = height / 2;
   const down = (gap) => middle + (gap / most) * (middle - 6);
   context.fillStyle = 'rgb(136 146 176 / 25%)';
   for (let index = 0; index < sections.length; index += 1) {
     for (let x = SCREEN; x < sections[index].width; x += SCREEN) context.fillRect(Math.round(across(index, x)), 0, 1, height);
     if (index) context.fillRect(Math.round(across(index, 0)) - 1, 0, 3, height);
+  }
+  for (const band of bands()) {
+    const [from, to] = [band.from, band.to].map((x) => across(band.section, x));
+    context.fillStyle = `${band.color}59`;
+    context.fillRect(from, 0, Math.max(to - from, 4), height);
   }
   context.setLineDash([5, 4]);
   context.lineWidth = 1.5;
@@ -313,12 +398,12 @@ function drawChart() {
   context.setLineDash([]);
   context.lineWidth = 2.5;
   context.lineCap = 'round';
-  for (let index = 1; index < state.line.length; index += 1) {
-    const [[fromSection, fromX, fromGap], [toSection, toX, toGap]] = [state.line[index - 1], state.line[index]];
+  for (let index = 1; index < state.paces.length; index += 1) {
+    const [from, to] = [state.paces[index - 1], state.paces[index]];
     context.beginPath();
-    context.moveTo(across(fromSection, fromX), down(fromGap));
-    context.lineTo(across(toSection, toX), down(toGap));
-    context.strokeStyle = toGap > 0 ? BEHIND : AHEAD;
+    context.moveTo(across(from.section, from.x), down(from.gap));
+    context.lineTo(across(to.section, to.x), down(to.gap));
+    context.strokeStyle = !to.settled ? QUIET : to.gap > 0 ? BEHIND : AHEAD;
     context.stroke();
   }
 }
@@ -329,7 +414,7 @@ function caption(spot) {
   const gap = spot?.gap ?? null;
   const text = gap === null ? '' : `${gap > 0 ? '+' : gap < 0 ? '-' : ''}${(Math.abs(gap) / 100).toFixed(2)}`;
   if (byId('gap').textContent !== text) byId('gap').textContent = text;
-  byId('gap').style.color = gap > 0 ? BEHIND : AHEAD;
+  byId('gap').style.color = tone(gap);
 }
 
 function draw(now) {
@@ -338,9 +423,9 @@ function draw(now) {
     const next = spot ? [spot.section, spot.x, spot.y, spot.time, spot.gap].join() : '';
     if (state.stale || next !== state.drawn) {
       if (!byId('map').hidden) drawMap(spot);
+      if (!byId('chart').hidden) drawChart(spot);
       caption(spot);
     }
-    if (state.stale && !byId('chart').hidden) drawChart();
     state.stale = false;
     state.drawn = next;
   }
@@ -360,7 +445,7 @@ function load(name) {
 }
 
 async function refresh() {
-  await Promise.all([load('counts.js'), load('bests.js'), load('look.js')]);
+  await Promise.all([load('counts.js'), load('bests.js'), load('look.js'), load('worst.js')]);
   setTimeout(refresh, 250);
 }
 
