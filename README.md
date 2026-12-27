@@ -77,7 +77,7 @@ No. Everything stays on your PC. To back it up, copy the `overlay` folder next t
 
 ## Good to know
 
-- I've tested it on Season 8 Level 1 with a capture card and Snes9x. Other levels and emulators may have problems.
+- I've tested it on Season 8 Level 1 with a capture card and Snes9x, and another runner has used it with RetroArch. Other levels and emulators may have problems.
 - It can't tell a death from a reset, so it counts them together.
 
 Something not working? [Open an issue](https://github.com/iamtheratio/SMW-Ninji-Tracker/issues) and add a short clip if you can.
