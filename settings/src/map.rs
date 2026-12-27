@@ -179,8 +179,8 @@ fn draw_caption(painter: &Painter, area: Rect, size: f32, spot: Spot, tone: Colo
 fn split(area: Rect, look: &Look, scale: f32, tallest: f32) -> (f32, [Rect; 3]) {
     let zoom = look.map_scale(tallest) * scale;
     let (map, below) = area.split_top_bottom_at_y(area.top() + tallest * zoom);
-    let (caption, chart) = below.split_top_bottom_at_y(below.top() + look.caption_height() * scale);
-    (zoom, [map, caption, chart])
+    let (caption, rest) = below.split_top_bottom_at_y(below.top() + look.caption_height() * scale);
+    (zoom, [map, caption, if look.caption_is_on_chart() { below } else { rest }])
 }
 
 pub fn draw_waiting(painter: &Painter, area: Rect, look: &Look, scale: f32) {
@@ -209,6 +209,9 @@ pub fn draw(painter: &Painter, area: Rect, look: &Look, scale: f32, run: &Run) {
     if look.map {
         draw_map(painter, map, run, zoom, look.icon_size as f32 * scale);
     }
+    if look.chart {
+        draw_chart(painter, chart, look, run, zoom);
+    }
     if let Some(spot) = run.spot {
         draw_caption(
             painter,
@@ -217,8 +220,5 @@ pub fn draw(painter: &Painter, area: Rect, look: &Look, scale: f32, run: &Run) {
             spot,
             run.tone(spot.gap),
         );
-    }
-    if look.chart {
-        draw_chart(painter, chart, look, run, zoom);
     }
 }

@@ -47,6 +47,7 @@ fn settings_survive_being_saved() {
     let look = Look {
         width: 1080,
         screens: 9,
+        one_line: true,
         icon_size: 48,
         corner_radius: 20,
         label_case: Case::Upper,
@@ -144,6 +145,16 @@ fn a_wide_overlay_shows_more_of_the_level() {
         let across = look.width as f32 / (look.map_scale(184.0) * 256.0);
         assert!((across - screens as f32).abs() < 0.1, "{across} screens across instead of {screens}");
     }
+}
+
+#[test]
+fn one_line_keeps_a_full_width_overlay_short() {
+    let sized = |one_line| Look { width: 1920, label_size: 20, number_size: 40, one_line, ..Look::default() }.fitted();
+    let (bar, rows) = (sized(true), sized(false));
+    assert_eq!((bar.columns(), rows.columns()), (8, 4));
+    assert!(bar.run_fits());
+    assert!((bar.map_scale(184.0) - rows.map_scale(184.0)).abs() < 0.001);
+    assert!(bar.height <= 240 && bar.height < rows.height, "{} against {}", bar.height, rows.height);
 }
 
 #[test]

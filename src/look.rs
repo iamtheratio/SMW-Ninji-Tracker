@@ -17,6 +17,8 @@ pub const CORNERS: RangeInclusive<u32> = 0..=60;
 
 pub const LEVEL_HEIGHT: f32 = 184.0;
 const CHART_HEIGHT: f32 = 70.0;
+const ONE_LINE_CHART_HEIGHT: f32 = 50.0;
+const ONE_LINE_EDGE: f32 = 14.0;
 const MAP_SHARE: f32 = 0.75;
 const LINE: f32 = 4.0;
 const LEAST_ROOM: f32 = 30.0;
@@ -57,6 +59,7 @@ impl Case {
 pub struct Look {
     pub width: u32,
     pub height: u32,
+    pub one_line: bool,
     pub font: String,
     pub label_size: u32,
     pub number_size: u32,
@@ -83,6 +86,7 @@ impl Default for Look {
         Self {
             width: 1080,
             height: 0,
+            one_line: false,
             font: "Segoe UI".to_owned(),
             label_size: 26,
             number_size: 60,
@@ -163,29 +167,47 @@ impl Look {
         if self.is_wide() { 40.0 } else { 24.0 }
     }
 
+    fn edge(&self) -> f32 {
+        if self.one_line { ONE_LINE_EDGE } else { self.margin() }
+    }
+
     fn between_rows(&self) -> f32 {
         if self.is_wide() { 28.0 } else { 16.0 }
     }
 
     pub fn caption_height(&self) -> f32 {
-        self.label_size as f32 * 1.8
+        self.label_size as f32 * if self.caption_is_on_chart() { 1.2 } else { 1.8 }
+    }
+
+    pub fn caption_is_on_chart(&self) -> bool {
+        self.one_line && self.chart
+    }
+
+    fn caption_room(&self) -> f32 {
+        if self.caption_is_on_chart() { 0.0 } else { self.caption_height() }
     }
 
     pub fn columns(&self) -> usize {
+        if self.one_line {
+            return (count(&self.shown) + count(&self.bests)).max(1);
+        }
         let most = count(&self.shown).max(count(&self.bests)).max(1);
         if self.is_wide() { most } else { most.min(2) }
     }
 
     fn rows(&self) -> usize {
+        if self.one_line {
+            return usize::from(count(&self.shown) + count(&self.bests) > 0);
+        }
         count(&self.bests).div_ceil(self.columns()) + count(&self.shown).div_ceil(self.columns())
     }
 
     pub fn text_top(&self) -> f32 {
-        (self.margin() - self.label_size as f32 * BLANK_ABOVE).max(0.0)
+        (self.edge() - self.label_size as f32 * BLANK_ABOVE).max(0.0)
     }
 
     fn text_bottom(&self) -> f32 {
-        (self.margin() - self.number_size as f32 * BLANK_BELOW).max(0.0)
+        (self.edge() - self.number_size as f32 * BLANK_BELOW).max(0.0)
     }
 
     pub fn row_gap(&self) -> f32 {
@@ -199,7 +221,7 @@ impl Look {
     }
 
     fn map_room(&self) -> f32 {
-        (self.height as f32 - LINE - self.text_height() - self.caption_height()).floor()
+        (self.height as f32 - LINE - self.text_height() - self.caption_room()).floor()
     }
 
     pub fn run_fits(&self) -> bool {
@@ -224,8 +246,9 @@ impl Look {
 
     pub fn best_height(&self) -> u32 {
         let map = if self.map { LEVEL_HEIGHT * self.widest_scale() } else { 0.0 };
-        let chart = if self.chart { CHART_HEIGHT.max(map * (1.0 / MAP_SHARE - 1.0)) } else { 0.0 };
-        let caption = if self.map || self.chart { self.caption_height() } else { 0.0 };
+        let least_chart = if self.one_line { ONE_LINE_CHART_HEIGHT } else { CHART_HEIGHT };
+        let chart = if self.chart { least_chart.max(map * (1.0 / MAP_SHARE - 1.0)) } else { 0.0 };
+        let caption = if self.map || self.chart { self.caption_room() } else { 0.0 };
         whole(LINE + self.text_height() + caption + map + chart)
     }
 
@@ -241,6 +264,7 @@ impl Look {
         [
             ("width", self.width.to_string()),
             ("height", self.height.to_string()),
+            ("one-line", self.one_line.to_string()),
             ("font", self.font.clone()),
             ("label-size", self.label_size.to_string()),
             ("number-size", self.number_size.to_string()),
@@ -270,6 +294,7 @@ impl Look {
         match name {
             "width" => self.width = within(value, &WIDTHS)?,
             "height" => self.height = within(value, &HEIGHTS)?,
+            "one-line" => self.one_line = value.parse().ok()?,
             "font" if font_is_allowed(value) => self.font = value.to_owned(),
             "label-size" => self.label_size = within(value, &TEXT_SIZES)?,
             "number-size" => self.number_size = within(value, &TEXT_SIZES)?,
@@ -305,6 +330,7 @@ impl Look {
         let values = [
             ("width", self.width.to_string()),
             ("height", self.height.to_string()),
+            ("oneLine", self.one_line.to_string()),
             ("font", quoted(font)),
             ("labelSize", self.label_size.to_string()),
             ("numberSize", self.number_size.to_string()),
@@ -327,6 +353,7 @@ impl Look {
             ("rowGap", self.row_gap().to_string()),
             ("textHeight", self.text_height().to_string()),
             ("captionHeight", self.caption_height().to_string()),
+            ("captionOnChart", self.caption_is_on_chart().to_string()),
             ("room", self.map_room().to_string()),
             ("runFits", self.run_fits().to_string()),
             ("widestScale", self.widest_scale().to_string()),

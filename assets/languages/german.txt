@@ -541,6 +541,9 @@ Größe
 Wide Strip
 Breiter Streifen
 
+Bottom Bar
+Untere Leiste
+
 Side Panel
 Seitenleiste
 

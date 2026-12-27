@@ -72,6 +72,8 @@ Pick a size. **Wide Strip** goes across your stream:
 
 ![The Overlay page with the size and level map options](docs/screenshots/overlay-options.png)
 
+**Bottom Bar** puts every number on one line, with the map and pace chart below. It's 1920 wide, for the bottom of your game.
+
 **Side Panel** fits a narrow space:
 
 ![The Side Panel layout with the text and color options](docs/screenshots/overlay-side.png)

@@ -24,6 +24,7 @@ const STAGE_MARGIN: f32 = 20.0;
 pub const GOLD: Color32 = Color32::from_rgb(255, 210, 74);
 const ARC_STEPS: u8 = 24;
 const ROW: f32 = 38.0;
+const DIVIDER: f32 = 2.0;
 
 fn grid(ui: &mut Ui, name: &str, contents: impl FnOnce(&mut Ui)) {
     egui::Grid::new(name).num_columns(2).min_col_width(110.0).spacing([18.0, 10.0]).show(ui, contents);
@@ -89,8 +90,15 @@ fn write(painter: &egui::Painter, area: Rect, look: &Look, scale: f32, from_top:
         let number = theme::written(value, look.number_style, *tint);
         [layout(look.label_case.apply(name), heading), layout(text.clone(), number)]
     };
-    let lines = groups.iter().flat_map(|cells| cells.chunks(look.columns()));
-    let rows: Vec<Vec<_>> = lines.map(|cells| cells.iter().map(lay_out).collect()).collect();
+    let [bests, counts] = groups;
+    let rows: Vec<Vec<_>> = if look.one_line {
+        vec![counts.iter().chain(bests).map(lay_out).collect()]
+    } else {
+        let lines = groups.iter().flat_map(|cells| cells.chunks(look.columns()));
+        lines.map(|cells| cells.iter().map(lay_out).collect()).collect()
+    };
+    let divided = look.one_line && !counts.is_empty() && !bests.is_empty();
+    let divider = if divided { DIVIDER * scale } else { 0.0 };
     let mut widths = vec![0.0_f32; look.columns()];
     for row in &rows {
         for (width, cell) in widths.iter_mut().zip(row) {
@@ -98,14 +106,20 @@ fn write(painter: &egui::Painter, area: Rect, look: &Look, scale: f32, from_top:
         }
     }
     let inside = area.shrink2(vec2(look.margin() * scale, 0.0));
-    let spare = (inside.width() - widths.iter().sum::<f32>()).max(0.0);
-    let (first, between) = if widths.len() > 1 { (0.0, spare / (widths.len() - 1) as f32) } else { (spare / 2.0, 0.0) };
+    let spare = (inside.width() - widths.iter().sum::<f32>() - divider).max(0.0);
+    let gaps = widths.len() - 1 + usize::from(divided);
+    let (first, between) = if gaps > 0 { (0.0, spare / gaps as f32) } else { (spare / 2.0, 0.0) };
     let step = label + value + look.row_gap() * scale;
     let height = rows.len() as f32 * step - look.row_gap() * scale;
     let mut top = if from_top { area.top() + look.text_top() * scale } else { area.center().y - height / 2.0 };
     for row in rows {
         let mut left = inside.left() + first;
-        for (cell, width) in row.into_iter().zip(&widths) {
+        for (index, (cell, width)) in row.into_iter().zip(&widths).enumerate() {
+            if divided && index == counts.len() {
+                let line = Rect::from_min_size(pos2(left, top), vec2(divider, label + value));
+                painter.rect_filled(line, 0.0, solid(look.label_color).gamma_multiply(0.4));
+                left += divider + between;
+            }
             for (galley, middle) in cell.into_iter().zip([top + label / 2.0, top + label + value / 2.0]) {
                 painter.galley(pos2(left + width / 2.0, middle) - galley.size() / 2.0, galley, Color32::WHITE);
             }
@@ -272,9 +286,13 @@ impl Window {
     fn size(&mut self, ui: &mut Ui) {
         section(ui, say("Size"));
         ui.horizontal(|ui| {
-            for (label, width, label_size, number_size) in [(say("Wide Strip"), 1080, 26, 60), (say("Side Panel"), 300, 15, 34)] {
+            for (label, width, label_size, number_size, one_line) in [
+                (say("Wide Strip"), 1080, 26, 60, false),
+                (say("Bottom Bar"), 1920, 20, 40, true),
+                (say("Side Panel"), 300, 15, 34, false),
+            ] {
                 if ui.button(label).clicked() {
-                    let look = Look { width, label_size, number_size, screens: 0, ..self.config.look.clone() };
+                    let look = Look { width, label_size, number_size, one_line, screens: 0, ..self.config.look.clone() };
                     self.config.look = look.fitted();
                 }
             }
