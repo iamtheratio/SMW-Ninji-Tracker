@@ -1,6 +1,6 @@
 use ninji_tracker::area::Area;
 use ninji_tracker::attempts::{Ending, Outcome};
-use ninji_tracker::config::{Against, Config, read_time};
+use ninji_tracker::config::{Against, Config, Watched, read_time};
 use ninji_tracker::control::{Command, Ended, Message, Reached, Report, Status};
 use ninji_tracker::language::Language;
 use ninji_tracker::look::{Case, Look};
@@ -68,6 +68,11 @@ fn settings_survive_being_saved() {
         camera: "Cam Link 4K".to_owned(),
         shortest_attempt: 350,
         playback_speed: 25,
+        watched: Some([
+            Watched { listed: Some(Outcome::Failed), attempt: Some(342), ..Watched::default() },
+            Watched { is_recording: true, file: Some("F:/Videos/a,b=c.mkv".into()), ..Watched::default() },
+        ]),
+        watch_from: (1, 3),
         area: Area::parse("250,0,500,1000"),
         ffmpeg: Some("C:/Tools/ffmpeg.exe".into()),
         personal_best: Some("F:/Videos/a=b.mkv".into()),

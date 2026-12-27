@@ -2,6 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::area::Area;
+use crate::attempts::Outcome;
 use crate::bests::{self, Bests, GameBests};
 use crate::files::{read_or_set_aside, replace};
 use crate::language::Language;
@@ -9,6 +10,7 @@ use crate::look::Look;
 
 const LARGEST_FILE: u64 = 64 * 1024;
 const BEST_NAMES: [&str; 4] = ["part-one-pb", "part-two-pb", "sum-of-best-pb", "full-run-pb"];
+const WATCHED_NAMES: [&str; 2] = ["watch-1", "watch-2"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Against {
@@ -35,6 +37,41 @@ impl Against {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Watched {
+    pub is_recording: bool,
+    pub listed: Option<Outcome>,
+    pub attempt: Option<i64>,
+    pub file: Option<PathBuf>,
+}
+
+impl Watched {
+    fn write(&self) -> String {
+        let kind = if self.is_recording { "recording" } else { "attempt" };
+        let listed = match self.listed {
+            None => "all",
+            Some(Outcome::Finished) => "finishes",
+            Some(Outcome::Failed) => "deaths",
+        };
+        let attempt = self.attempt.map(|attempt| attempt.to_string()).unwrap_or_default();
+        let file = self.file.as_deref().and_then(Path::to_str).unwrap_or_default();
+        format!("{kind},{listed},{attempt},{file}")
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        let mut parts = text.splitn(4, ',');
+        let is_recording = parts.next()? == "recording";
+        let listed = match parts.next()? {
+            "finishes" => Some(Outcome::Finished),
+            "deaths" => Some(Outcome::Failed),
+            _ => None,
+        };
+        let attempt = parts.next()?.parse().ok();
+        let file = parts.next().filter(|file| !file.is_empty()).map(PathBuf::from);
+        Some(Self { is_recording, listed, attempt, file })
+    }
+}
+
 pub const LONGEST_IGNORED: u32 = 3000;
 pub const PLAYBACK_SPEEDS: [u32; 5] = [25, 50, 75, 100, 200];
 
@@ -52,6 +89,8 @@ pub struct Config {
     pub look: Look,
     pub shortest_attempt: u32,
     pub playback_speed: u32,
+    pub watched: Option<[Watched; 2]>,
+    pub watch_from: (usize, i32),
     pub set_up: bool,
     pub regenerate_map: bool,
 }
@@ -82,6 +121,8 @@ impl Default for Config {
             look: Look::default(),
             shortest_attempt: 200,
             playback_speed: 100,
+            watched: None,
+            watch_from: (0, 0),
             set_up: false,
             regenerate_map: false,
         }
@@ -109,13 +150,19 @@ impl Config {
                     let speed = value.parse().ok().filter(|speed| PLAYBACK_SPEEDS.contains(speed));
                     config.playback_speed = speed.unwrap_or(config.playback_speed);
                 }
+                "watch-from" => {
+                    let place = value.split_once(',').and_then(|(section, screen)| section.parse().ok().zip(screen.parse().ok()));
+                    config.watch_from = place.unwrap_or_default();
+                }
                 "set-up" => config.set_up = value == "yes",
                 "regenerate-map" => config.regenerate_map = value == "yes",
                 "ffmpeg" => config.ffmpeg = Some(PathBuf::from(value)),
                 "recordings" => config.recordings = Some(PathBuf::from(value)),
                 "personal-best" => config.personal_best = Some(PathBuf::from(value)),
                 _ => {
-                    if let Some(index) = BEST_NAMES.iter().position(|&best| best == name) {
+                    if let Some(index) = WATCHED_NAMES.iter().position(|&side| side == name) {
+                        config.watched.get_or_insert_default()[index] = Watched::read(value).unwrap_or_default();
+                    } else if let Some(index) = BEST_NAMES.iter().position(|&best| best == name) {
                         config.bests[index] = value.parse().ok();
                     } else {
                         let _ = config.look.set(name, value);
@@ -142,6 +189,12 @@ impl Config {
         }
         if let Some(language) = self.language {
             text += &format!("language={}\n", language.code());
+        }
+        for (name, side) in WATCHED_NAMES.iter().zip(self.watched.iter().flatten()) {
+            text += &format!("{name}={}\n", side.write());
+        }
+        if self.watch_from != (0, 0) {
+            text += &format!("watch-from={},{}\n", self.watch_from.0, self.watch_from.1);
         }
         if self.regenerate_map {
             text += "regenerate-map=yes\n";

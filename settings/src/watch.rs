@@ -10,7 +10,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, ColorImage, Layout, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2,
 };
 use ninji_tracker::attempts::Outcome;
-use ninji_tracker::config::PLAYBACK_SPEEDS;
+use ninji_tracker::config::{PLAYBACK_SPEEDS, Watched};
 use ninji_tracker::level::{Level, SCREEN};
 use ninji_tracker::overlay::{LEVEL, run_file};
 use ninji_tracker::recording::{FOOTAGE, Footage, background};
@@ -134,6 +134,18 @@ struct Side {
 }
 
 impl Side {
+    fn chosen(&self) -> Watched {
+        let is_recording = self.kind == Kind::Recording;
+        Watched { is_recording, listed: self.listed, attempt: self.attempt, file: self.file.clone() }
+    }
+
+    fn choose(&mut self, watched: &Watched) {
+        self.kind = if watched.is_recording { Kind::Recording } else { Kind::Attempt };
+        self.listed = watched.listed;
+        self.attempt = watched.attempt;
+        self.file = watched.file.clone().filter(|file| file.is_file());
+    }
+
     fn stop(&mut self) {
         self.footage = None;
         self.waiting = None;
@@ -197,6 +209,7 @@ pub struct Watch {
     is_ready: bool,
     level: Option<u64>,
     start: Start,
+    wanted: Start,
     speed: u32,
     is_playing: bool,
     position: f64,
@@ -213,6 +226,7 @@ impl Default for Watch {
             is_ready: false,
             level: None,
             start: Start::default(),
+            wanted: Start::default(),
             speed: 100,
             is_playing: false,
             position: 0.0,
@@ -372,9 +386,7 @@ impl Watch {
             .filter(|[ours, theirs]| ours.map == theirs.map)
             .map(|[ours, theirs]| gaps(&ours.run, &theirs.run, ours.is_finish && theirs.is_finish));
         self.gaps = gaps;
-        if !self.starts().contains(&self.start) {
-            self.start = Start::default();
-        }
+        self.start = if self.starts().contains(&self.wanted) { self.wanted } else { Start::default() };
         self.sides.iter_mut().for_each(Side::stop);
         self.pause();
         self.move_to(0.0);
@@ -404,7 +416,7 @@ impl Watch {
             });
             list.response.labelled_by(name.id);
             if start != self.start {
-                self.start = start;
+                (self.start, self.wanted) = (start, start);
                 self.move_to(0.0);
             }
         });
@@ -525,6 +537,7 @@ impl Window {
         ui.add_space(4.0);
         self.watch.controls(ui);
         self.config.playback_speed = self.watch.speed;
+        self.config.watch_from = (self.watch.wanted.section, self.watch.wanted.screen);
         if self.watch.pair().is_some() && self.watch.gaps.is_none() {
             note(ui, say("These runs are on different levels, so there is no gap to show."));
         }
@@ -569,8 +582,12 @@ impl Window {
             self.watch.is_ready = true;
             self.watch.speed = self.config.playback_speed;
             self.watch.level = level;
+            let (section, screen) = self.config.watch_from;
+            self.watch.wanted = Start { section, screen };
             self.watch.sides[0].attempt = self.attempts.iter().rfind(is_finish).map(|attempt| attempt.id);
-            if self.config.personal_best.is_some() {
+            if let Some(watched) = &self.config.watched {
+                self.watch.sides.iter_mut().zip(watched).for_each(|(side, watched)| side.choose(watched));
+            } else if self.config.personal_best.is_some() {
                 self.watch.sides[1].kind = Kind::Recording;
                 self.watch.sides[1].file.clone_from(&self.config.personal_best);
             }
@@ -701,6 +718,7 @@ impl Window {
         let watchable: Vec<Attempt> = self.watchable().into_iter().cloned().collect();
         let other = self.watch.sides[1 - index].attempt;
         let side = &mut self.watch.sides[index];
+        let mut offered = side.chosen();
         row(ui, |ui| {
             ui.radio_value(&mut side.kind, Kind::Recording, say("Recording"));
             ui.radio_value(&mut side.kind, Kind::Attempt, say("Attempt"));
@@ -732,6 +750,7 @@ impl Window {
             let is_listed = |attempt: &&Attempt| side.listed.is_none_or(|outcome| attempt.outcome == outcome);
             let listed: Vec<&Attempt> = watchable.iter().filter(is_listed).collect();
             side.attempt = pick(&listed, side.attempt, other);
+            offered.attempt = side.attempt;
             let picked = listed.iter().find(|attempt| Some(attempt.id) == side.attempt);
             let shown = picked.map_or_else(|| say("No Attempts").to_owned(), |attempt| summary(attempt));
             let list = egui::ComboBox::from_id_salt(("run", index)).width(ui.available_width()).selected_text(shown);
@@ -748,6 +767,9 @@ impl Window {
         if before != (side.kind, side.attempt, side.file.clone()) {
             side.forget();
             self.watch.pause();
+        }
+        if self.watch.sides[index].chosen() != offered {
+            self.config.watched = Some([self.watch.sides[0].chosen(), self.watch.sides[1].chosen()]);
         }
     }
 
@@ -815,7 +837,7 @@ impl Window {
 
 #[cfg(test)]
 mod tests {
-    use super::{Loaded, Start, Watch, pick};
+    use super::{Kind, Loaded, Side, Start, Watch, pick};
     use crate::store::Attempt;
     use ninji_tracker::attempts::Outcome;
     use ninji_tracker::level::{Level, Section, Step};
@@ -904,6 +926,18 @@ mod tests {
         watch.sides[1].problem = Some("not found".to_owned());
         watch.leave();
         assert!(watch.sides.iter().all(|side| side.problem.is_none()));
+    }
+
+    #[test]
+    fn a_side_remembers_what_was_chosen() {
+        let mut side = Side { kind: Kind::Attempt, listed: Some(Outcome::Failed), attempt: Some(349), ..Side::default() };
+        let mut restored = Side::default();
+        restored.choose(&side.chosen());
+        assert!(restored.chosen() == side.chosen());
+        side.kind = Kind::Recording;
+        side.file = Some("Z:/moved away.mkv".into());
+        restored.choose(&side.chosen());
+        assert!(restored.kind == Kind::Recording && restored.file.is_none());
     }
 
     #[test]
