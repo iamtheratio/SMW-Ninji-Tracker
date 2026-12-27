@@ -579,6 +579,8 @@ fn open_window() -> eframe::Result {
         return Ok(());
     };
     let viewport = egui::ViewportBuilder::default().with_inner_size([1220.0, 860.0]).with_min_inner_size([1200.0, 560.0]);
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png"));
+    let viewport = icon.into_iter().fold(viewport, egui::ViewportBuilder::with_icon);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native(
         "SMW Ninji Tracker",
