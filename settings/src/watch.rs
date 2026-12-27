@@ -6,11 +6,13 @@ use std::rc::Rc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
-use eframe::egui::{self, Align2, Color32, ColorImage, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
+use eframe::egui::{
+    self, Align, Align2, Color32, ColorImage, Layout, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2,
+};
 use ninji_tracker::attempts::Outcome;
 use ninji_tracker::config::PLAYBACK_SPEEDS;
 use ninji_tracker::level::{Level, SCREEN};
-use ninji_tracker::overlay::LEVEL;
+use ninji_tracker::overlay::{LEVEL, run_file};
 use ninji_tracker::recording::{FOOTAGE, Footage, background};
 use ninji_tracker::replay::{RUN, Replay};
 use ninji_tracker::timeline::{FRAMES_PER_SECOND, Timeline, gap_at, gaps};
@@ -19,10 +21,9 @@ use ninji_tracker::timer::{Place, clock};
 use crate::Window;
 use crate::compare::{KnownLevel, section_map};
 use crate::map::{color, mark, rival};
-use crate::runs::describe;
-use crate::store::Attempt;
+use crate::store::{Attempt, MISSED, result};
 use crate::theme::{
-    BUTTON, INK, QUIET, SUNKEN, WHOLE, choice, display, location, main_button, note, row, row_button, section, title,
+    ACCENT, BUTTON, INK, QUIET, SUNKEN, WHOLE, choice, display, location, main_button, note, row, row_button, section, title,
 };
 
 const FOLDER: &str = "watch";
@@ -56,14 +57,22 @@ impl Start {
 struct Reading {
     child: Child,
     map: Option<PathBuf>,
+    remember: Option<(PathBuf, u64)>,
 }
 
 impl Reading {
-    fn start(program: &Path, mode: &str, given: &[&OsStr], map: Option<PathBuf>) -> io::Result<Self> {
+    fn start(
+        program: &Path,
+        mode: &str,
+        given: &[&OsStr],
+        map: Option<PathBuf>,
+        saved: Option<PathBuf>,
+        remember: Option<(PathBuf, u64)>,
+    ) -> io::Result<Self> {
         let mut command = background(program);
-        command.arg(mode).args(given).args(&map);
+        command.arg(mode).args(given).args(&map).args(saved);
         let child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-        Ok(Self { child, map })
+        Ok(Self { child, map, remember })
     }
 }
 
@@ -82,6 +91,7 @@ struct Loaded {
     known: Option<Rc<KnownLevel>>,
     map: PathBuf,
     asked_for: Option<PathBuf>,
+    is_finish: bool,
 }
 
 impl Loaded {
@@ -106,6 +116,7 @@ struct Side {
     kind: Kind,
     file: Option<PathBuf>,
     attempt: Option<i64>,
+    listed: Option<Outcome>,
     reading: Option<Reading>,
     problem: Option<String>,
     loaded: Option<Loaded>,
@@ -291,7 +302,10 @@ impl Watch {
     }
 
     fn compare(&mut self) {
-        let gaps = self.pair().filter(|[ours, theirs]| ours.map == theirs.map).map(|[ours, theirs]| gaps(&ours.run, &theirs.run));
+        let gaps = self
+            .pair()
+            .filter(|[ours, theirs]| ours.map == theirs.map)
+            .map(|[ours, theirs]| gaps(&ours.run, &theirs.run, ours.is_finish && theirs.is_finish));
         self.gaps = gaps;
         if !self.starts().contains(&self.start) {
             self.start = Start::default();
@@ -363,8 +377,32 @@ fn watch_folder(folder: &Path, index: usize) -> PathBuf {
     folder.join(FOLDER).join((index + 1).to_string())
 }
 
+fn found_folder(folder: &Path, attempt: i64) -> PathBuf {
+    folder.join(FOLDER).join(format!("attempt-{attempt}"))
+}
+
 fn is_watchable(attempt: &&Attempt) -> bool {
-    attempt.outcome == Outcome::Finished && attempt.ended.is_some() && attempt.time.is_some()
+    attempt.ended.is_some() && attempt.time.is_some()
+}
+
+fn is_finish(attempt: &&Attempt) -> bool {
+    attempt.outcome == Outcome::Finished && is_watchable(attempt)
+}
+
+fn pick(listed: &[&Attempt], picked: Option<i64>, other: Option<i64>) -> Option<i64> {
+    let is_free = |attempt: &&&Attempt| Some(attempt.id) != other;
+    let latest = || {
+        let finish = listed.iter().filter(is_free).rfind(|attempt| is_finish(attempt));
+        finish.or_else(|| listed.iter().rfind(is_free)).or(listed.last()).map(|attempt| attempt.id)
+    };
+    picked.filter(|&picked| listed.iter().any(|attempt| attempt.id == picked)).or_else(latest)
+}
+
+fn summary(attempt: &Attempt) -> String {
+    let [part_one, part_two, total] =
+        [attempt.part_one, attempt.part_two(), attempt.time].map(|time| time.map_or_else(|| MISSED.to_owned(), clock));
+    let result = if attempt.outcome == Outcome::Finished { "Finished" } else { result(attempt.outcome) };
+    format!("Attempt {}: (P1: {part_one}, P2: {part_two}, Total: {total}) - {result}", attempt.id)
 }
 
 fn signed(gap: i32) -> String {
@@ -395,7 +433,7 @@ impl Window {
     }
 
     pub fn watch(&mut self, ui: &mut Ui) {
-        self.prepare_watch();
+        self.prepare_watch(ui.ctx());
         self.check_readings(ui.ctx());
         if let Some(ffmpeg) = self.ffmpeg.clone() {
             self.watch.advance(&ffmpeg, ui.ctx());
@@ -423,13 +461,13 @@ impl Window {
         ui.add_space(20.0);
     }
 
-    fn prepare_watch(&mut self) {
+    fn prepare_watch(&mut self, context: &egui::Context) {
         let level = self.level.as_ref().map(|known| known.recorded.key());
         if !self.watch.is_ready {
             self.watch.is_ready = true;
             self.watch.speed = self.config.playback_speed;
             self.watch.level = level;
-            self.watch.sides[0].attempt = self.attempts.iter().rfind(is_watchable).map(|attempt| attempt.id);
+            self.watch.sides[0].attempt = self.attempts.iter().rfind(is_finish).map(|attempt| attempt.id);
             self.watch.sides[1].file.clone_from(&self.config.personal_best);
         } else if self.watch.level != level {
             self.watch.level = level;
@@ -441,24 +479,37 @@ impl Window {
                 continue;
             }
             let map = self.level.is_some().then(|| self.folder.join(LEVEL));
-            self.read_run(index, map);
+            self.read_run(index, map, context);
         }
     }
 
-    fn read_run(&mut self, index: usize, map: Option<PathBuf>) {
+    fn read_run(&mut self, index: usize, map: Option<PathBuf>, context: &egui::Context) {
+        let side = &self.watch.sides[index];
+        let picked = side.attempt.filter(|_| side.kind == Kind::Attempt);
+        let is_current = map.as_ref() == Some(&self.folder.join(LEVEL));
+        let level = self.level.as_ref().filter(|_| is_current).map(|known| known.recorded.key());
+        let remember = picked.zip(level).map(|(attempt, level)| (found_folder(&self.folder, attempt), level));
+        let found = remember.clone().and_then(|(folder, level)| Replay::recall(&folder, level).zip(Some(folder)));
+        if let Some(((replay, video), folder)) = found {
+            self.show_replay(index, replay, &folder, video, map, context);
+            return;
+        }
+        let saved = picked.filter(|attempt| map.is_some() && self.viewable.contains(attempt));
+        let saved = saved.map(|attempt| run_file(&self.folder, attempt));
         let side = &mut self.watch.sides[index];
         let Some(ffmpeg) = &self.ffmpeg else { return };
         let folder = watch_folder(&self.folder, index);
         let started = match (side.kind, &side.file, &self.config.recordings) {
             (Kind::Recording, Some(video), _) => {
-                Reading::start(&self.program, "replay", &[ffmpeg.as_ref(), video.as_ref(), folder.as_ref()], map)
+                Reading::start(&self.program, "replay", &[ffmpeg.as_ref(), video.as_ref(), folder.as_ref()], map, None, None)
             }
             (Kind::Attempt, _, Some(recordings)) => {
                 let attempt = self.attempts.iter().find(|attempt| Some(attempt.id) == side.attempt);
                 let Some((ended, time)) = attempt.and_then(|attempt| attempt.ended.zip(attempt.time)) else { return };
-                let run = format!("{},{},{time}", ended.unix, ended.minutes_behind_utc);
+                let is_finish = attempt.as_ref().is_some_and(is_finish);
+                let run = format!("{},{},{time},{}", ended.unix, ended.minutes_behind_utc, u8::from(is_finish));
                 let given = [ffmpeg.as_ref(), recordings.as_ref(), run.as_ref(), folder.as_ref()];
-                Reading::start(&self.program, "find", &given, map)
+                Reading::start(&self.program, "find", &given, map, saved, remember)
             }
             _ => return,
         };
@@ -486,24 +537,42 @@ impl Window {
                 continue;
             };
             let video = side.file.clone().filter(|_| side.kind == Kind::Recording).unwrap_or_else(|| PathBuf::from(reason));
-            let own_map = replay.has_own_map().then(|| folder.join(RUN));
-            let known = match &own_map {
-                Some(_) => Some(Rc::new(KnownLevel::show(replay.run.clone(), &format!("watch-{index}"), context))),
-                None => self.level.clone().map(Rc::new),
-            };
-            let asked_for = reading.map.clone();
-            let map = own_map.or_else(|| asked_for.clone()).unwrap_or_default();
-            let Replay { run, timeline, place } = replay;
-            side.loaded = Some(Loaded { run, timeline, video, place, known, map, asked_for });
-            self.share_map();
-            self.watch.compare();
+            if let Some((found, level)) = &reading.remember {
+                drop(replay.remember(found, *level, &video));
+            }
+            let asked_for = reading.map.take();
+            self.show_replay(index, replay, &folder, video, asked_for, context);
         }
         if self.watch.sides.iter().any(|side| side.reading.is_some()) {
             context.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
 
-    fn share_map(&mut self) {
+    fn show_replay(
+        &mut self,
+        index: usize,
+        replay: Replay,
+        folder: &Path,
+        video: PathBuf,
+        asked_for: Option<PathBuf>,
+        context: &egui::Context,
+    ) {
+        let own_map = replay.has_own_map().then(|| folder.join(RUN));
+        let known = match &own_map {
+            Some(_) => Some(Rc::new(KnownLevel::show(replay.run.clone(), &format!("watch-{index}"), context))),
+            None => self.level.clone().map(Rc::new),
+        };
+        let map = own_map.or_else(|| asked_for.clone()).unwrap_or_default();
+        let Replay { run, timeline, place } = replay;
+        let side = &mut self.watch.sides[index];
+        let picked = self.attempts.iter().find(|attempt| side.kind == Kind::Attempt && Some(attempt.id) == side.attempt);
+        let is_finish = picked.is_none_or(|attempt| attempt.outcome == Outcome::Finished);
+        side.loaded = Some(Loaded { run, timeline, video, place, known, map, asked_for, is_finish });
+        self.share_map(context);
+        self.watch.compare();
+    }
+
+    fn share_map(&mut self, context: &egui::Context) {
         let Some([first, second]) = self.watch.pair() else { return };
         let map = first.map.clone();
         if first.map == second.map || second.asked_for.as_ref() == Some(&map) {
@@ -513,7 +582,7 @@ impl Window {
             return;
         }
         self.watch.sides[1].forget();
-        self.read_run(1, Some(map));
+        self.read_run(1, Some(map), context);
     }
 
     fn choose_run(&mut self, ui: &mut Ui, index: usize) {
@@ -522,12 +591,26 @@ impl Window {
             let side = &self.watch.sides[index];
             (side.kind, side.attempt, side.file.clone())
         };
-        let watchable: Vec<&Attempt> = self.attempts.iter().filter(is_watchable).collect();
+        let has_map = self.level.is_some();
+        let watchable: Vec<&Attempt> =
+            self.attempts.iter().filter(|attempt| is_finish(attempt) || (has_map && is_watchable(attempt))).collect();
         let mut recordings = self.config.recordings.clone();
+        let other = self.watch.sides[1 - index].attempt;
         let side = &mut self.watch.sides[index];
-        ui.horizontal(|ui| {
+        row(ui, |ui| {
             ui.radio_value(&mut side.kind, Kind::Recording, "Recording");
             ui.radio_value(&mut side.kind, Kind::Attempt, "Attempt");
+            if side.kind == Kind::Attempt && has_map && recordings.is_some() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    for (name, outcome) in
+                        [("Deaths", Some(Outcome::Failed)), ("Finishes", Some(Outcome::Finished)), ("All", None)]
+                    {
+                        if choice(ui, name, side.listed == outcome) {
+                            side.listed = outcome;
+                        }
+                    }
+                });
+            }
         });
         ui.add_space(4.0);
         if side.kind == Kind::Recording {
@@ -545,15 +628,18 @@ impl Window {
             note(ui, "Pick the folder where OBS, Streamlabs or Meld saves your recordings.");
             choose_recordings(ui, &mut recordings);
         } else if watchable.is_empty() {
-            note(ui, "Finish a run while you record to watch it here.");
+            note(ui, "Play while you record to watch your attempts here.");
         } else {
-            let latest = watchable.last().map(|attempt| attempt.id);
-            side.attempt = side.attempt.filter(|&picked| watchable.iter().any(|attempt| attempt.id == picked)).or(latest);
-            let picked = watchable.iter().find(|attempt| Some(attempt.id) == side.attempt);
-            let shown = picked.map(|attempt| describe(attempt)).unwrap_or_default();
-            egui::ComboBox::from_id_salt("run").width(ui.available_width()).selected_text(shown).show_ui(ui, |ui| {
-                for attempt in watchable.iter().rev() {
-                    ui.selectable_value(&mut side.attempt, Some(attempt.id), describe(attempt));
+            let is_listed = |attempt: &&&Attempt| side.listed.is_none_or(|outcome| attempt.outcome == outcome);
+            let listed: Vec<&Attempt> = watchable.iter().filter(is_listed).copied().collect();
+            side.attempt = pick(&listed, side.attempt, other);
+            let picked = listed.iter().find(|attempt| Some(attempt.id) == side.attempt);
+            let shown = picked.map_or_else(|| "No Attempts".to_owned(), |attempt| summary(attempt));
+            egui::ComboBox::from_id_salt(("run", index)).width(ui.available_width()).selected_text(shown).show_ui(ui, |ui| {
+                for attempt in listed.iter().rev() {
+                    let is_picked = side.attempt == Some(attempt.id);
+                    let color = if is_finish(attempt) && !is_picked { ACCENT } else { INK };
+                    ui.selectable_value(&mut side.attempt, Some(attempt.id), RichText::new(summary(attempt)).color(color));
                 }
             });
         }
@@ -628,10 +714,38 @@ impl Window {
 
 #[cfg(test)]
 mod tests {
-    use super::{Loaded, Start};
+    use super::{Loaded, Start, pick};
+    use crate::store::Attempt;
+    use ninji_tracker::attempts::Outcome;
     use ninji_tracker::level::{Level, Section, Step};
+    use ninji_tracker::library::Moment;
     use ninji_tracker::timeline::Timeline;
     use ninji_tracker::timer::Place;
+
+    #[test]
+    fn a_filter_moves_to_the_newest_attempt_it_lists() {
+        let attempt = |id, outcome| Attempt {
+            id,
+            session: 1,
+            date: None,
+            outcome,
+            time: Some(1000),
+            part_one: None,
+            reached: None,
+            source: None,
+            ended: Some(Moment { unix: id, minutes_behind_utc: 0 }),
+        };
+        let [first, death, finish, latest] =
+            [(1, Outcome::Failed), (2, Outcome::Failed), (3, Outcome::Finished), (4, Outcome::Failed)]
+                .map(|(id, outcome)| attempt(id, outcome));
+        let deaths = [&first, &death, &latest];
+        assert_eq!(pick(&deaths, Some(3), None), Some(4));
+        assert_eq!(pick(&deaths, Some(3), Some(4)), Some(2));
+        assert_eq!(pick(&deaths, Some(1), None), Some(1));
+        assert_eq!(pick(&[&first, &death, &finish, &latest], None, None), Some(3));
+        assert_eq!(pick(&[&finish], Some(4), Some(3)), Some(3));
+        assert_eq!(pick(&[], Some(3), None), None);
+    }
 
     fn loaded(pace: u32, first_frame: u32) -> Loaded {
         let path = |from: u32| {
@@ -646,7 +760,16 @@ mod tests {
             }
         }
         let place = Place { left: 0.0, top: 0.0, wide: 1.0, tall: 1.0 };
-        Loaded { run, timeline, video: Default::default(), place, known: None, map: Default::default(), asked_for: None }
+        Loaded {
+            run,
+            timeline,
+            video: Default::default(),
+            place,
+            known: None,
+            map: Default::default(),
+            asked_for: None,
+            is_finish: true,
+        }
     }
 
     #[test]

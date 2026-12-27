@@ -77,7 +77,7 @@ fn length(ffmpeg: &Path, video: &Path) -> Option<i64> {
     read_length(&String::from_utf8_lossy(&output.stderr))
 }
 
-pub fn recordings_of(ffmpeg: &Path, folder: &Path, moment: Moment) -> Vec<(PathBuf, u32)> {
+pub fn recordings_of(ffmpeg: &Path, folder: &Path, moment: Moment) -> impl Iterator<Item = (PathBuf, u32)> {
     let mut videos = Vec::new();
     collect(folder, 0, &mut videos);
     let local = moment.unix - i64::from(moment.minutes_behind_utc) * 60;
@@ -86,13 +86,13 @@ pub fn recordings_of(ffmpeg: &Path, folder: &Path, moment: Moment) -> Vec<(PathB
         videos.iter().filter_map(|video| Some((video.path.clone(), since(video.named?)?))).collect();
     named.sort_by_key(|&(_, since)| since);
     named.truncate(MOST_NAMED);
-    let mut later: Vec<&Video> = videos.iter().filter(|video| video.saved + SLACK >= moment.unix).collect();
+    let mut later: Vec<Video> = videos.into_iter().filter(|video| video.saved + SLACK >= moment.unix).collect();
     later.sort_by_key(|video| video.saved);
-    let measured = later.into_iter().take(MOST_MEASURED).filter_map(|video| {
+    let measured = later.into_iter().take(MOST_MEASURED).filter_map(move |video| {
         let start = video.saved - length(ffmpeg, &video.path)?;
-        Some((video.path.clone(), u32::try_from(moment.unix - start).ok()?))
+        Some((video.path, u32::try_from(moment.unix - start).ok()?))
     });
-    named.into_iter().chain(measured).collect()
+    named.into_iter().chain(measured)
 }
 
 #[cfg(test)]

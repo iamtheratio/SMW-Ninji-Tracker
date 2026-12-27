@@ -132,7 +132,7 @@ impl Timeline {
     }
 }
 
-pub fn gaps(run: &Level, rival: &Level) -> Vec<(u32, i32)> {
+pub fn gaps(run: &Level, rival: &Level, both_finished: bool) -> Vec<(u32, i32)> {
     let mut gaps = Vec::new();
     for (ours, theirs) in run.sections.iter().zip(&rival.sections) {
         let mut furthest = theirs.mario_at(0).map_or(0, |(x, _)| x + PAST_THE_START);
@@ -148,7 +148,9 @@ pub fn gaps(run: &Level, rival: &Level) -> Vec<(u32, i32)> {
         }
     }
     gaps.retain(|&(time, _)| time < run.total);
-    gaps.push((run.total, run.total as i32 - rival.total as i32));
+    if both_finished {
+        gaps.push((run.total, run.total as i32 - rival.total as i32));
+    }
     gaps
 }
 
@@ -343,7 +345,7 @@ mod tests {
     fn swinging_out_early_in_a_climb_is_not_a_gap() {
         let rival = climb(&[(0, 0), (10, 40), (20, 80), (30, 60), (60, 60), (70, 80), (80, 120), (90, 160)]);
         let ours = climb(&[(0, 0), (10, 40), (20, 60), (60, 60), (70, 80), (80, 120), (90, 160)]);
-        assert!(gaps(&ours, &rival).iter().all(|&(_, gap)| gap == 0));
+        assert!(gaps(&ours, &rival, true).iter().all(|&(_, gap)| gap == 0));
         assert_eq!(worst(&ours, &rival), None);
     }
 
@@ -353,7 +355,7 @@ mod tests {
         let in_a_pipe = |&(time, x): &(u32, i32)| (time, if (40..140).contains(&time) { 125 } else { x });
         let ours: Vec<(u32, i32)> = rival.iter().map(in_a_pipe).collect();
         let (ours, rival) = (climb(&ours), climb(&rival));
-        assert!(gaps(&ours, &rival).iter().all(|&(_, gap)| gap == 0));
+        assert!(gaps(&ours, &rival, true).iter().all(|&(_, gap)| gap == 0));
         assert_eq!(worst(&ours, &rival), None);
     }
 
@@ -440,7 +442,9 @@ mod tests {
 
     #[test]
     fn the_gap_grows_with_the_slower_run() {
-        let gaps = gaps(&run(6), &run(4));
+        let died = gaps(&run(6), &run(4), false);
+        assert!(died.iter().all(|&(time, _)| time < run(6).total));
+        let gaps = gaps(&run(6), &run(4), true);
         assert_eq!(gap_at(&gaps, 0), None);
         assert_eq!(gap_at(&gaps, 300), Some(100));
         assert_eq!(gap_at(&gaps, 5000), Some(400));

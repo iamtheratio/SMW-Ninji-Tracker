@@ -18,7 +18,7 @@ use crate::mapper::Mapper;
 use crate::overlay::{LEVEL, Overlay, SESSION, run_file, save_ended, write_comparison, write_level};
 use crate::progress::{Progress, Spot};
 use crate::recording::{Arrival, Follower, Frame, Source};
-use crate::replay::{self, Replay};
+use crate::replay::{self, Goal, Replay};
 use crate::study::Study;
 use crate::tally::Tally;
 use crate::timeline::FRAMES_PER_SECOND;
@@ -39,7 +39,7 @@ const USAGE: &str = r#"Usage:
   "Ninji Tracker.exe" live <ffmpeg.exe> <camera name or app:emulator> <overlay folder> [game area]
   "Ninji Tracker.exe" study <ffmpeg.exe> <recording.mkv or .mp4> <overlay folder>
   "Ninji Tracker.exe" replay <ffmpeg.exe> <recording.mkv or .mp4> <folder> [level.bin]
-  "Ninji Tracker.exe" find <ffmpeg.exe> <recordings folder> <ended at,minutes behind UTC,time> <folder> [level.bin]
+  "Ninji Tracker.exe" find <ffmpeg.exe> <recordings folder> <ended at,minutes behind UTC,time,1 if finished> <folder> [level.bin] [run.bin]
   "Ninji Tracker.exe" check <ffmpeg.exe> <recording.mkv or .mp4> [game area]"#;
 
 fn check(ffmpeg: &Path, path: PathBuf, area: Option<Area>) -> Result<(), Box<dyn Error>> {
@@ -95,26 +95,62 @@ fn study(ffmpeg: &Path, video: PathBuf, output: &Path) -> Result<(), Box<dyn Err
     Ok(())
 }
 
+fn read_with(
+    ffmpeg: &Path,
+    video: &Path,
+    part: Option<(u32, u32)>,
+    place: &mut Option<Place>,
+    begin: impl FnOnce(Option<Place>, u32) -> replay::Reader,
+) -> io::Result<replay::Reader> {
+    let mut follower = Follower::start_steady(ffmpeg, video, part)?;
+    let mut held: Vec<Frame> = Vec::new();
+    let (mut count, mut first) = (0, 0);
+    while place.is_none() {
+        let mut frame = Frame::default();
+        if !follower.next_frame(&mut frame) {
+            follower = Follower::start_steady(ffmpeg, video, part)?;
+            held.clear();
+            first = 0;
+            break;
+        }
+        if u64::from(count).is_multiple_of(CLOCK_SEARCH) {
+            *place = timer::find(&frame.gray);
+            if place.is_none() {
+                held.clear();
+                first = count;
+            }
+        }
+        held.push(frame);
+        count += 1;
+    }
+    let mut reader = begin(*place, part.map_or(0, |(from, _)| from * FRAMES_PER_SECOND) + first);
+    held.iter().for_each(|frame| reader.feed(frame));
+    drop(held);
+    let mut frame = Frame::default();
+    while !reader.is_done() && follower.next_frame(&mut frame) {
+        reader.feed(&frame);
+    }
+    Ok(reader)
+}
+
 fn read_part(
     ffmpeg: &Path,
     video: &Path,
     map: Option<Level>,
     part: Option<(u32, u32)>,
-    wanted: Option<u32>,
+    goal: Goal,
 ) -> Result<Replay, Box<dyn Error>> {
-    let place = first_clock(Follower::start_steady(ffmpeg, video, part)?);
-    let first_frame = part.map_or(0, |(from, _)| from * FRAMES_PER_SECOND);
-    let read = |map| -> io::Result<replay::Reader> {
-        let mut follower = Follower::start_steady(ffmpeg, video, part)?;
-        let (mut reader, mut frame) = (replay::Reader::new(place, map, first_frame, wanted), Frame::default());
-        while follower.next_frame(&mut frame) {
-            reader.feed(&frame);
-        }
-        Ok(reader)
+    let mut place = None;
+    let mut read = |map: Option<Level>| {
+        read_with(ffmpeg, video, part, &mut place, |place, first| replay::Reader::new(place, map, first, goal))
     };
     if map.is_some() {
         let reader = read(map)?;
-        let could_be_drawn = reader.found_finish() || wanted.is_none();
+        let could_be_drawn = match goal {
+            Goal::Fastest => true,
+            Goal::Finish(_) => reader.has_found(),
+            Goal::Death { .. } => false,
+        };
         match reader.finish() {
             Err(reason) if !could_be_drawn => return Err(reason.into()),
             Err(_) => {}
@@ -126,20 +162,38 @@ fn read_part(
 
 fn read_replay(ffmpeg: &Path, video: &Path, output: &Path, map: Option<Level>) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(output)?;
-    read_part(ffmpeg, video, map, None, None).inspect_err(|reason| println!("{reason}"))?.save(output)?;
+    read_part(ffmpeg, video, map, None, Goal::Fastest).inspect_err(|reason| println!("{reason}"))?.save(output)?;
     println!("{}", video.display());
     Ok(())
 }
 
-fn find_attempt(ffmpeg: &Path, folder: &Path, run: &str, output: &Path, map: Option<Level>) -> Result<(), Box<dyn Error>> {
-    let [unix, behind, total] = numbers::<i64, 3>(run).ok_or("That attempt is not allowed")?;
+fn find_attempt(
+    ffmpeg: &Path,
+    folder: &Path,
+    run: &str,
+    output: &Path,
+    map: Option<Level>,
+    saved: Option<Level>,
+) -> Result<(), Box<dyn Error>> {
+    let [unix, behind, total, finished] = numbers::<i64, 4>(run).ok_or("That attempt is not allowed")?;
     let (minutes_behind_utc, total) = (i32::try_from(behind)?, u32::try_from(total)?);
     fs::create_dir_all(output)?;
     let run_seconds = total / 100 + 1;
+    let is_finish = finished == 1;
+    let fits = |map: &Level, run: &Level| if is_finish { map.is_same_level(run) } else { map.holds(run) };
+    let known = map.as_ref().zip(saved).filter(|(map, saved)| saved.total == total && fits(map, saved)).map(|(_, saved)| saved);
     for (video, ended) in recordings_of(ffmpeg, folder, Moment { unix, minutes_behind_utc }) {
         let from = ended.saturating_sub(run_seconds + BEFORE_THE_RUN);
         let part = Some((from, ended + AFTER_THE_RUN - from));
-        if let Ok(read) = read_part(ffmpeg, &video, map.clone(), part, Some(total)) {
+        let goal = if is_finish { Goal::Finish(total) } else { Goal::Death { time: total, frame: ended * FRAMES_PER_SECOND } };
+        let read = match &known {
+            Some(known) => {
+                let begin = |place, first| replay::Reader::knowing(place, known.clone(), first, goal);
+                read_with(ffmpeg, &video, part, &mut None, begin)?.finish().map_err(Into::into)
+            }
+            None => read_part(ffmpeg, &video, map.clone(), part, goal),
+        };
+        if let Ok(read) = read {
             read.save(output)?;
             println!("{}", video.display());
             return Ok(());
@@ -406,9 +460,12 @@ pub fn run(mode: &OsStr, rest: &[PathBuf]) -> Result<(), Box<dyn Error>> {
         (Some("study"), [ffmpeg, video, output]) => study(ffmpeg, video.clone(), output),
         (Some("replay"), [ffmpeg, video, output]) => read_replay(ffmpeg, video, output, None),
         (Some("replay"), [ffmpeg, video, output, map]) => read_replay(ffmpeg, video, output, Level::load(map)),
-        (Some("find"), [ffmpeg, folder, run, output]) => find_attempt(ffmpeg, folder, &run.to_string_lossy(), output, None),
+        (Some("find"), [ffmpeg, folder, run, output]) => find_attempt(ffmpeg, folder, &run.to_string_lossy(), output, None, None),
         (Some("find"), [ffmpeg, folder, run, output, map]) => {
-            find_attempt(ffmpeg, folder, &run.to_string_lossy(), output, Level::load(map))
+            find_attempt(ffmpeg, folder, &run.to_string_lossy(), output, Level::load(map), None)
+        }
+        (Some("find"), [ffmpeg, folder, run, output, map, saved]) => {
+            find_attempt(ffmpeg, folder, &run.to_string_lossy(), output, Level::load(map), Level::load(saved))
         }
         (Some("live"), [ffmpeg, camera, output]) => live(ffmpeg, &camera.to_string_lossy(), output, None),
         (Some("live"), [ffmpeg, camera, output, chosen]) => live(ffmpeg, &camera.to_string_lossy(), output, Some(area(chosen)?)),

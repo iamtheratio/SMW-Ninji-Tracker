@@ -16,6 +16,7 @@ const MOST_SPOTS: usize = 5;
 const CHART: f32 = 150.0;
 const BETWEEN: f32 = 10.0;
 const LEAST_RANGE: f32 = 50.0;
+const CURVE_STEPS: usize = 8;
 
 pub struct Review {
     name: String,
@@ -37,6 +38,31 @@ fn words(painter: &Painter, at: Pos2, anchor: Align2, text: &str) {
     painter.text(at, anchor, text, display(14.0), INK);
 }
 
+fn steadied(points: &[Pos2]) -> Vec<Pos2> {
+    let mut steady = points.to_vec();
+    for (index, near) in points.windows(3).enumerate() {
+        steady[index + 1] = ((near[0].to_vec2() + near[1].to_vec2() * 2.0 + near[2].to_vec2()) / 4.0).to_pos2();
+    }
+    steady
+}
+
+fn smooth(points: &[Pos2]) -> Vec<Pos2> {
+    let steady = steadied(points);
+    let at = |index: usize| steady[index.min(steady.len() - 1)].to_vec2();
+    let mut curve = Vec::with_capacity(steady.len() * CURVE_STEPS + 1);
+    for index in 0..steady.len().saturating_sub(1) {
+        let [before, from, to, after] = [at(index.saturating_sub(1)), at(index), at(index + 1), at(index + 2)];
+        for step in 0..CURVE_STEPS {
+            let along = step as f32 / CURVE_STEPS as f32;
+            let bend = before * 2.0 - from * 5.0 + to * 4.0 - after;
+            let twist = from * 3.0 - before - to * 3.0 + after;
+            curve.push((from + ((to - before) + (bend + twist * along) * along) * along * 0.5).to_pos2());
+        }
+    }
+    curve.extend(steady.last());
+    curve
+}
+
 impl Review {
     fn tallest(&self) -> f32 {
         self.known.level.sections.iter().map(|section| section.height).max().unwrap_or(1) as f32
@@ -49,12 +75,9 @@ impl Review {
     fn draw_path(&self, painter: &Painter, area: Rect, scale: f32, run: &Level, tint: Color32) {
         for (index, section) in run.sections.iter().enumerate() {
             let places: Vec<_> = section.path.iter().filter_map(|step| Some((step.time, step.mario?))).collect();
-            for pair in places.windows(2) {
-                let [(before, from), (after, to)] = [pair[0], pair[1]];
-                if !is_leap((before, from.0), (after, to.0)) {
-                    let at = |(x, y): (i32, i32)| area.min + vec2(self.across(index, x, scale), y as f32 * scale);
-                    painter.line_segment([at(from), at(to)], Stroke::new(2.0, tint));
-                }
+            for piece in places.chunk_by(|&(before, from), &(after, to)| !is_leap((before, from.0), (after, to.0))) {
+                let at = |&(_, (x, y)): &(u32, (i32, i32))| area.min + vec2(self.across(index, x, scale), y as f32 * scale);
+                painter.line(smooth(&piece.iter().map(at).collect::<Vec<_>>()), Stroke::new(2.0, tint));
             }
         }
     }
@@ -232,5 +255,21 @@ impl Window {
         if is_closed {
             self.review = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_smooth_path_keeps_its_ends_and_stays_near_its_points() {
+        let points = [pos2(0.0, 0.0), pos2(10.0, 8.0), pos2(20.0, 9.0), pos2(30.0, 0.0)];
+        let curve = smooth(&points);
+        assert_eq!((curve.first(), curve.last()), (points.first(), points.last()));
+        assert!(points.iter().all(|point| curve.iter().any(|near| near.distance(*point) < 3.0)));
+        assert!(curve.windows(2).all(|pair| pair[0].distance(pair[1]) < 3.0));
+        assert!(smooth(&[]).is_empty());
+        assert_eq!(smooth(&points[..1]), points[..1]);
     }
 }

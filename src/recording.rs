@@ -64,14 +64,14 @@ pub(crate) fn file_address(path: &Path) -> OsString {
     address
 }
 
-fn video_options(path: &Path) -> io::Result<Vec<OsString>> {
+fn video_options(path: &Path, decoder: &str) -> io::Result<Vec<OsString>> {
     let kind = path.extension().unwrap_or_default().to_ascii_lowercase();
     let format = match kind.to_str() {
         Some("mkv") => "matroska",
         Some("mp4") => "mov",
         _ => return Err(io::Error::other("Pick an MKV or MP4 recording")),
     };
-    let options = ["-nostdin", "-hwaccel", "auto", "-protocol_whitelist", "file", "-f", format, "-i"];
+    let options = ["-nostdin", "-hwaccel", decoder, "-protocol_whitelist", "file", "-f", format, "-i"];
     Ok(options.into_iter().map(OsString::from).chain([file_address(path)]).collect())
 }
 
@@ -89,6 +89,8 @@ fn camera_options(name: &str) -> io::Result<Vec<OsString>> {
 }
 
 const FRAMES_AHEAD: usize = 2;
+const ANY_DECODER: &str = "auto";
+const QUICK_TO_START: &str = "none";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arrival {
@@ -115,7 +117,7 @@ impl Follower {
     pub fn start(ffmpeg: &Path, source: &Source, area: Option<Area>) -> io::Result<Self> {
         let input_options = match source {
             Source::Live(name) => live_options(name)?,
-            Source::Video(path) => video_options(path)?,
+            Source::Video(path) => video_options(path, ANY_DECODER)?,
         };
         Self::read(ffmpeg, input_options, &area.map(|area| area.crop()).unwrap_or_default())
     }
@@ -125,7 +127,7 @@ impl Follower {
         if let Some((from, seconds)) = part {
             options.extend(["-ss".to_owned(), from.to_string(), "-t".to_owned(), seconds.to_string()].map(OsString::from));
         }
-        options.extend(video_options(video)?);
+        options.extend(video_options(video, if part.is_some() { QUICK_TO_START } else { ANY_DECODER })?);
         Self::read(ffmpeg, options, &format!("fps={FRAMES_PER_SECOND},"))
     }
 
@@ -213,7 +215,7 @@ impl Footage {
         let filter = format!("fps={FRAMES_PER_SECOND}/{step},{fit},{crop},scale={shown_wide}:{shown_tall},setsar=1");
         let mut child = quiet(ffmpeg)
             .args(["-v", "error", "-ss", &format!("{:.4}", f64::from(from) / f64::from(FRAMES_PER_SECOND))])
-            .args(video_options(video)?)
+            .args(video_options(video, ANY_DECODER)?)
             .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &filter])
             .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
             .stdin(Stdio::null())
