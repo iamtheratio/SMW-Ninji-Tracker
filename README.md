@@ -111,6 +111,8 @@ Playing a new level? Press **Start New Level**. Your next finish makes the new m
 
 To watch your attempts, record with OBS, Streamlabs or Meld while the tracker is open. The app finds each attempt in your recordings.
 
+Recording in standard MP4? Stop recording before you open **Watch**. MKV works while you record.
+
 ## Settings
 
 Change your language, FFmpeg, game video or recordings folder. You can also choose which short resets to ignore.

@@ -323,6 +323,9 @@ impl Watch {
             self.sides.iter_mut().for_each(Side::stop);
             self.needs_seek = true;
         }
+        for side in &mut self.sides {
+            self.needs_seek |= side.problem.take().is_some();
+        }
     }
 
     fn advance(&mut self, ffmpeg: &Path, context: &egui::Context) {
@@ -893,6 +896,14 @@ mod tests {
         watch.move_to(watch.length());
         watch.step(1.0);
         assert_eq!(watch.position, watch.length());
+    }
+
+    #[test]
+    fn leaving_the_page_lets_a_failed_search_run_again() {
+        let mut watch = Watch::default();
+        watch.sides[1].problem = Some("not found".to_owned());
+        watch.leave();
+        assert!(watch.sides.iter().all(|side| side.problem.is_none()));
     }
 
     #[test]

@@ -322,8 +322,8 @@ Tode + Resets
 Finishes
 Geschafft
 
-Best Finish
-Beste Zeit
+Best Tracked Finish
+Beste erfasste Zeit
 
 Time Played
 Spielzeit
@@ -688,8 +688,8 @@ Die Aufnahme konnte nicht geöffnet werden: {}
 That recording could not be read.
 Diese Aufnahme konnte nicht gelesen werden.
 
-No recording of this attempt was found in your recordings folder.
-In deinem Aufnahmeordner wurde keine Aufnahme dieses Versuchs gefunden.
+No recording of this attempt was found in your recordings folder. Recording in MP4? Stop recording, then open Watch again. MKV works while you record.
+In deinem Aufnahmeordner wurde keine Aufnahme dieses Versuchs gefunden. Nimmst du in MP4 auf? Beende die Aufnahme und öffne dann Ansehen erneut. MKV funktioniert auch während der Aufnahme.
 
 That recording is from another level.
 Diese Aufnahme ist aus einem anderen Level.

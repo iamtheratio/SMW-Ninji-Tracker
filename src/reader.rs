@@ -34,7 +34,7 @@ const STALLED: Duration = Duration::from_secs(2);
 const REDRAW: Duration = Duration::from_millis(66);
 const BEFORE_THE_RUN: u32 = 12;
 const AFTER_THE_RUN: u32 = 8;
-const NOT_RECORDED: &str = "No recording of this attempt was found in your recordings folder.";
+const NOT_RECORDED: &str = "No recording of this attempt was found in your recordings folder. Recording in MP4? Stop recording, then open Watch again. MKV works while you record.";
 const USAGE: &str = r#"Usage:
   "Ninji Tracker.exe" live <ffmpeg.exe> <camera name or app:emulator> <overlay folder> [game area]
   "Ninji Tracker.exe" study <ffmpeg.exe> <recording.mkv or .mp4> <overlay folder>

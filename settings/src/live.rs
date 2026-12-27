@@ -103,7 +103,7 @@ impl Window {
             stat(ui, say("Attempts"), &counts.attempts.to_string(), INK);
             stat(ui, say("Death + Resets"), &counts.failed.to_string(), INK);
             stat(ui, say("Finishes"), &counts.finished.to_string(), INK);
-            stat(ui, say("Best Finish"), &counts.best.map_or_else(|| say("None").to_owned(), clock), INK);
+            stat(ui, say("Best Tracked Finish"), &counts.best.map_or_else(|| say("None").to_owned(), clock), INK);
             stat(ui, say("Time Played"), &duration(counts.played_seconds), INK);
         });
 
