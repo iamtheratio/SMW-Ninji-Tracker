@@ -3,6 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::words::say;
 use eframe::egui::{
     self, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, RichText, Sense, Stroke, TextFormat, Ui, pos2, vec2,
 };
@@ -22,7 +23,7 @@ pub const WHOLE: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
 
 const HIDDEN: &str = "****************";
 const ROW: f32 = 38.0;
-pub const BUTTON: f32 = 96.0;
+const BUTTON: f32 = 96.0;
 const DISPLAY: &str = "display";
 const PREVIEW: &str = "preview";
 const PREVIEW_REGULAR: &str = "preview regular";
@@ -169,7 +170,7 @@ pub fn hide_locations(ui: &Ui) {
 
 fn eye(ui: &mut Ui, rect: Rect, open: bool) -> bool {
     let response = ui.interact(rect, ui.scope_id().with("eye"), Sense::click());
-    let name = if open { "Hide Location" } else { "Show Location" };
+    let name = if open { say("Hide Location") } else { say("Show Location") };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let lit = response.hovered() || response.has_focus();
     let line = Stroke::new(1.6, if lit { INK } else { QUIET });
@@ -218,6 +219,13 @@ pub fn row(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
         ui.set_min_height(ROW);
         contents(ui);
     });
+}
+
+pub fn room_for(ui: &Ui, buttons: &[&str]) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let wide = |text: &&str| ui.painter().layout_no_wrap((*text).to_owned(), font.clone(), INK).size().x;
+    let padding = 2.0 * ui.spacing().button_padding.x;
+    buttons.iter().map(|text| (wide(text) + padding).max(BUTTON).ceil() + ui.spacing().item_spacing.x).sum()
 }
 
 pub fn row_button(ui: &mut Ui, text: &str) -> bool {

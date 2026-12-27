@@ -4,9 +4,10 @@ use ninji_tracker::attempts::{Ending, Outcome};
 use ninji_tracker::bests::Bests;
 use ninji_tracker::control::{Ended, Reached};
 use ninji_tracker::library::Moment;
-use ninji_tracker::recording::background;
 use ninji_tracker::timer::clock;
 use rusqlite::{Connection, Result, Row, params};
+
+use crate::registry;
 
 const TABLES: &str = "
     PRAGMA trusted_schema = OFF;
@@ -94,10 +95,7 @@ pub struct Store {
 }
 
 fn minutes_behind_utc() -> Option<i32> {
-    let key = r"HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation";
-    let output =
-        background(Path::new("C:/Windows/System32/reg.exe")).args(["query", key, "/v", "ActiveTimeBias"]).output().ok()?;
-    read_bias(&String::from_utf8_lossy(&output.stdout))
+    read_bias(&registry(r"HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation", "ActiveTimeBias")?)
 }
 
 fn read_bias(text: &str) -> Option<i32> {

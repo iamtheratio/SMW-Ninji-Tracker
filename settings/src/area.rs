@@ -7,6 +7,7 @@ use ninji_tracker::area::{Area, SMALLEST, Snapshot, WHOLE};
 use ninji_tracker::emulator;
 
 use crate::theme::{self, ACCENT, SURFACE, main_button, note};
+use crate::words::{failure, say};
 use crate::{RETRY, Window, in_background};
 
 const REACH: f32 = 18.0;
@@ -127,7 +128,7 @@ fn choose(ui: &mut Ui, picker: &mut Picker, picture: &TextureHandle, tallest: f3
 impl Window {
     pub fn look_at_video(&mut self, context: &egui::Context) {
         let Some(ffmpeg) = self.ffmpeg.clone() else {
-            self.problem = Some("Choose FFmpeg first.".to_owned());
+            self.problem = Some(say("Choose FFmpeg first.").to_owned());
             return;
         };
         self.problem = None;
@@ -156,7 +157,7 @@ impl Window {
             }
             Err(error) => {
                 self.picker = None;
-                self.problem = Some(format!("Your game video could not be shown: {error}. Start it and try again."));
+                self.problem = Some(failure("Your game video could not be shown: {}. Start it and try again.", &error));
             }
         }
     }
@@ -182,30 +183,30 @@ impl Window {
         let Some((mut picker, picture)) = ready.and_then(|picker| picker.picture.clone().map(|picture| (picker, picture))) else {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Getting a picture of your game.");
+                ui.label(say("Getting a picture of your game."));
             });
             if is_emulator {
-                note(ui, "Click your game to carry on. Some emulators pause when you click another window.");
+                note(ui, say("Click your game to carry on. Some emulators pause when you click another window."));
             } else if self.picture_failed {
-                note(ui, "No picture yet. Check that your console is on and no other app is using this video.");
+                note(ui, say("No picture yet. Check that your console is on and no other app is using this video."));
             }
             return;
         };
         if is_emulator {
             ui.image((picture.id(), fitted(ui, &picture, TALLEST_IN_SETUP)));
         } else {
-            note(ui, "If the game doesn't fill the picture, drag a box around it. Close is good enough.");
+            note(ui, say("If the game doesn't fill the picture, drag a box around it. Close is good enough."));
             choose(ui, &mut picker, &picture, TALLEST_IN_SETUP);
             self.config.area = Some(to_area(picker.chosen)).filter(|&area| area != EVERYTHING);
         }
         self.picker = Some(picker);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("New Picture").clicked() {
+            if ui.button(say("New Picture")).clicked() {
                 self.look_at_video(ui.ctx());
             }
-            ui.label("Not your game? Start it, then take a new picture.");
-            if self.config.area.is_some() && ui.button("Use Whole Picture").clicked() {
+            ui.label(say("Not your game? Start it, then take a new picture."));
+            if self.config.area.is_some() && ui.button(say("Use Whole Picture")).clicked() {
                 self.config.area = None;
                 if let Some(picker) = &mut self.picker {
                     picker.chosen = to_rect(EVERYTHING);
@@ -219,30 +220,30 @@ impl Window {
         let Some(mut picker) = self.picker.take() else {
             ui.horizontal(|ui| {
                 let set = self.config.area.is_some();
-                if ui.button(if set { "Change Game Area" } else { "Set Game Area" }).clicked() {
+                if ui.button(if set { say("Change Game Area") } else { say("Set Game Area") }).clicked() {
                     self.look_at_video(ui.ctx());
                 }
-                if set && ui.button("Use Whole Picture").clicked() {
+                if set && ui.button(say("Use Whole Picture")).clicked() {
                     self.use_area(None, ui.ctx());
                 }
             });
             return;
         };
         let Some(picture) = picker.picture.clone() else {
-            ui.label("Getting a picture of your video.");
+            ui.label(say("Getting a picture of your video."));
             self.picker = Some(picker);
             return;
         };
-        note(ui, "Drag the box around the game. Close is good enough.");
+        note(ui, say("Drag the box around the game. Close is good enough."));
         choose(ui, &mut picker, &picture, f32::INFINITY);
         let chosen = to_area(picker.chosen);
         self.picker = Some(picker);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if main_button(ui, "Save Game Area") {
+            if main_button(ui, say("Save Game Area")) {
                 self.use_area(Some(chosen), ui.ctx());
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(say("Cancel")).clicked() {
                 self.picker = None;
             }
         });

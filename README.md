@@ -9,19 +9,20 @@ A free Windows app that tracks your Super Mario World Ninji runs and shows them 
 - **Attempt list:** the time and screen where each attempt ended.
 - **Side-by-side playback:** two runs together, so you can see where you lose time.
 
-It works with a console and capture card, or with an emulator.
+It works with a console and capture card, or with an emulator. You can use the app in English or German.
 
 ## Get started
 
 ### [Download Ninji Tracker](https://github.com/iamtheratio/SMW-Ninji-Tracker/releases/latest)
 
 1. Click the `.exe` file under Assets. Put it in its own folder and open it.
-2. If the app asks for FFmpeg, press **Download FFmpeg** and unzip it. Then press **Browse** and pick `ffmpeg.exe`. FFmpeg is the free program that reads your video.
-3. Under **Game Video**, pick your capture card or emulator. If the game doesn't fill the picture, drag a box around it.
-4. Under **Compare Against**, pick **Latest PB** or a **Recording** of a full run.
-5. If you record your runs, pick your **Recordings Folder**. Press **Finish Setup** and play.
+2. Pick **English** or **Deutsch**.
+3. If the app asks for FFmpeg, press **Download FFmpeg** and unzip it. Then press **Browse** and pick `ffmpeg.exe`. FFmpeg is the free program that reads your video.
+4. Under **Game Video**, pick your capture card or emulator. If the game doesn't fill the picture, drag a box around it.
+5. Under **Compare Against**, pick **Latest PB** or a **Recording** of a full run.
+6. If you record your runs, pick your **Recordings Folder**. Press **Finish Setup** and play.
 
-Using an emulator? Open it before step 3 so it shows in the list.
+Using an emulator? Open it before step 4 so it shows in the list.
 
 ![Setup: pick your game video and drag a box around the game](docs/screenshots/setup-video.png)
 
@@ -104,13 +105,15 @@ Playing a new level? Press **Start New Level**. Your next finish makes the new m
 
 ![Two attempts side by side on the Watch page](docs/screenshots/watch.png)
 
-Change the speed, or use **Start From** to start both runs at the same screen.
+- **- Frame** and **+ Frame:** move both videos one frame at a time. If one recording is missing a frame, the app skips it on both sides so the clocks match.
+- **Speed:** play from 0.25x to 2x.
+- **Start From:** start both runs at the same screen.
 
 To watch your attempts, record with OBS, Streamlabs or Meld while the tracker is open. The app finds each attempt in your recordings.
 
 ## Settings
 
-Change your FFmpeg, game video or recordings folder. You can also choose which short resets to ignore.
+Change your language, FFmpeg, game video or recordings folder. You can also choose which short resets to ignore.
 
 ![The Settings page](docs/screenshots/preferences.png)
 
@@ -118,6 +121,13 @@ Change your FFmpeg, game video or recordings folder. You can also choose which s
 
 **Windows says it protected my PC. What do I do?**
 Click **More info**, then **Run anyway**. Windows warns you because the app isn't signed. Do this only if you downloaded it from this page. You can also [build it yourself](docs/building.md).
+
+**Can I use the app in German?**
+Yes. Pick **Deutsch** in **Settings**. The overlay on your stream changes too. Exported files stay in English.
+
+![The Attempts page in German](docs/screenshots/german.png)
+
+See a German word that's wrong? [Open an issue](https://github.com/iamtheratio/SMW-Ninji-Tracker/issues), or fix it in [german.txt](assets/languages/german.txt).
 
 **Do my quick resets count?**
 Not if they're under 2 seconds. You can change that in **Settings**.

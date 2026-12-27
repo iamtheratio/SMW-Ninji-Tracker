@@ -23,13 +23,15 @@ use crate::compare::{KnownLevel, section_map};
 use crate::map::{color, mark, rival};
 use crate::store::{Attempt, MISSED, result};
 use crate::theme::{
-    ACCENT, BUTTON, INK, QUIET, SUNKEN, WHOLE, choice, display, location, main_button, note, row, row_button, section, title,
+    ACCENT, INK, QUIET, SUNKEN, WHOLE, choice, display, location, main_button, note, room_for, row, row_button, section, title,
 };
+use crate::words::{self, failure, fill, say};
 
 const FOLDER: &str = "watch";
 const LONGEST_ANSWER: u64 = 4096;
 const MOST_SCREENS: i32 = 40;
 const AFTER_THE_END: u32 = 60;
+const MOST_SKIPPED: u32 = 6;
 const LONGEST_TICK: f64 = 0.1;
 const MAP_ICON: f32 = 26.0;
 const BETWEEN: f32 = 16.0;
@@ -49,8 +51,12 @@ struct Start {
 
 impl Start {
     fn name(self) -> String {
-        let section = format!("Section {}", self.section + 1);
-        if self.screen == 0 { section } else { format!("{section}, Screen {}", self.screen + 1) }
+        let section = self.section + 1;
+        if self.screen == 0 {
+            fill("Section {}", &[&section])
+        } else {
+            fill("Section {}, Screen {}", &[&section, &(self.screen + 1)])
+        }
     }
 }
 
@@ -153,7 +159,7 @@ impl Side {
         self.stop();
         match footage {
             Ok(footage) => self.footage = Some(footage),
-            Err(error) => self.problem = Some(format!("That recording could not be played: {error}")),
+            Err(error) => self.problem = Some(failure("That recording could not be played: {}", &error)),
         }
     }
 
@@ -196,6 +202,7 @@ pub struct Watch {
     position: f64,
     ticked: Instant,
     needs_seek: bool,
+    skips_frames: bool,
     gaps: Option<Vec<(u32, i32)>>,
 }
 
@@ -211,6 +218,7 @@ impl Default for Watch {
             position: 0.0,
             ticked: Instant::now(),
             needs_seek: false,
+            skips_frames: false,
             gaps: None,
         }
     }
@@ -234,18 +242,50 @@ impl Watch {
     }
 
     fn length(&self) -> f64 {
-        let left = |loaded: &Loaded| loaded.timeline.end().saturating_sub(loaded.origin(self.start)) + AFTER_THE_END;
+        let hold = self.hold();
+        let left = |loaded: &Loaded| loaded.timeline.steps_after(loaded.origin(self.start), hold) + AFTER_THE_END;
         f64::from(self.sides.iter().filter_map(|side| side.loaded.as_ref()).map(left).max().unwrap_or(0))
     }
 
+    fn hold(&self) -> u32 {
+        let loaded = self.sides.iter().filter_map(|side| side.loaded.as_ref());
+        loaded.map(|loaded| loaded.timeline.hold_after(loaded.origin(self.start))).max().unwrap_or(0)
+    }
+
     fn frame(&self, index: usize) -> u32 {
+        self.frame_at(index, self.position)
+    }
+
+    fn frame_at(&self, index: usize, position: f64) -> u32 {
         let loaded = self.sides[index].loaded.as_ref();
-        let frame = loaded.map_or(0, |loaded| loaded.origin(self.start) + self.position as u32);
+        let frame =
+            loaded.map_or(0, |loaded| loaded.timeline.frame_after(loaded.origin(self.start), position as u32, self.hold()));
         frame.min(loaded.map_or(0, |loaded| loaded.timeline.end() + AFTER_THE_END))
     }
 
     fn time(&self, index: usize) -> u32 {
-        self.sides[index].loaded.as_ref().map_or(0, |loaded| loaded.timeline.time_at(self.frame(index)))
+        self.time_at(index, self.position)
+    }
+
+    fn time_at(&self, index: usize, position: f64) -> u32 {
+        self.sides[index].loaded.as_ref().map_or(0, |loaded| loaded.timeline.time_at(self.frame_at(index, position)))
+    }
+
+    fn clocks_apart(&self, position: f64) -> i64 {
+        i64::from(self.time_at(0, position)) - i64::from(self.time_at(1, position))
+    }
+
+    fn usual_distance(&self) -> i64 {
+        let mut seen: Vec<i64> = (0..FRAMES_PER_SECOND).map(|position| self.clocks_apart(f64::from(position))).collect();
+        seen.sort_unstable();
+        let longest = seen.chunk_by(|one, other| one == other).max_by_key(|same| same.len());
+        longest.map_or(0, |same| same[0])
+    }
+
+    fn matching(&self, from: f64, step: f64) -> f64 {
+        let usual = self.usual_distance();
+        let places = (0..MOST_SKIPPED).map(|count| (from + f64::from(count) * step).clamp(0.0, self.length()));
+        places.into_iter().find(|&place| self.clocks_apart(place) == usual).unwrap_or(from.clamp(0.0, self.length()))
     }
 
     fn move_to(&mut self, position: f64) {
@@ -255,6 +295,26 @@ impl Watch {
 
     fn pause(&mut self) {
         self.is_playing = false;
+    }
+
+    fn play(&mut self) {
+        self.is_playing = true;
+        self.needs_seek |= self.speed > 100 && !self.skips_frames;
+        if self.position >= self.length() {
+            self.move_to(0.0);
+        }
+    }
+
+    fn settle(&mut self) {
+        self.pause();
+        self.position = self.matching(self.position.floor(), 1.0);
+        self.needs_seek |= self.skips_frames;
+    }
+
+    fn step(&mut self, frames: f64) {
+        self.pause();
+        self.position = self.matching(self.position.floor() + frames, frames);
+        self.needs_seek |= frames < 0.0 || self.skips_frames;
     }
 
     pub fn leave(&mut self) {
@@ -273,7 +333,8 @@ impl Watch {
         }
         if self.needs_seek && !self.sides.iter().any(Side::is_opening) {
             self.needs_seek = false;
-            let step = if self.speed > 100 { 2 } else { 1 };
+            self.skips_frames = self.is_playing && self.speed > 100;
+            let step = if self.skips_frames { 2 } else { 1 };
             for index in 0..2 {
                 let frame = self.frame(index);
                 self.sides[index].open(ffmpeg, frame, step);
@@ -289,14 +350,15 @@ impl Watch {
             .map(|((side, name), target)| side.show(context, name, target))
             .collect();
         let is_opening = self.sides.iter().any(Side::is_opening);
-        if self.is_playing && !self.needs_seek && !is_opening && ready.iter().all(|&ready| ready) {
+        let is_ready = ready.iter().all(|&ready| ready);
+        if self.is_playing && !self.needs_seek && !is_opening && is_ready {
             self.position += passed * f64::from(self.speed * FRAMES_PER_SECOND) / 100.0;
             if self.position >= self.length() {
                 self.position = self.length();
                 self.pause();
             }
         }
-        if self.is_playing || self.needs_seek || is_opening {
+        if self.is_playing || self.needs_seek || is_opening || !is_ready {
             context.request_repaint();
         }
     }
@@ -318,11 +380,8 @@ impl Watch {
     fn controls(&mut self, ui: &mut Ui) {
         let length = self.length();
         row(ui, |ui| {
-            if main_button(ui, if self.is_playing { "Pause" } else { "Play" }) {
-                self.is_playing = !self.is_playing;
-                if self.is_playing && self.position >= length {
-                    self.move_to(0.0);
-                }
+            if main_button(ui, if self.is_playing { say("Pause") } else { say("Play") }) {
+                if self.is_playing { self.settle() } else { self.play() }
             }
             ui.add_space(12.0);
             for speed in PLAYBACK_SPEEDS {
@@ -334,7 +393,7 @@ impl Watch {
             }
             ui.add_space(12.0);
             let mut start = self.start;
-            let name = ui.label("Start From");
+            let name = ui.label(say("Start From"));
             let list = egui::ComboBox::from_id_salt("start").width(200.0).selected_text(start.name()).show_ui(ui, |ui| {
                 for place in self.starts() {
                     ui.selectable_value(&mut start, place, place.name());
@@ -347,11 +406,19 @@ impl Watch {
             }
         });
         ui.add_space(8.0);
-        ui.spacing_mut().slider_width = ui.available_width();
-        let mut position = self.position;
-        if ui.add(egui::Slider::new(&mut position, 0.0..=length.max(1.0)).show_value(false)).changed() {
-            self.move_to(position);
-        }
+        row(ui, |ui| {
+            let mut position = self.position;
+            if row_button(ui, say("- Frame")) {
+                self.step(-1.0);
+            }
+            ui.spacing_mut().slider_width = ui.available_width() - room_for(ui, &[say("+ Frame")]);
+            if ui.add(egui::Slider::new(&mut position, 0.0..=length.max(1.0)).show_value(false)).changed() {
+                self.move_to(self.matching(position.floor(), 1.0));
+            }
+            if row_button(ui, say("+ Frame")) {
+                self.step(1.0);
+            }
+        });
     }
 
     fn show_gap(&self, ui: &Ui, row: Rect) {
@@ -362,7 +429,7 @@ impl Watch {
         let is_later = self.start != Start::default();
         let from_here = gap.zip(ahead).filter(|_| is_later).map(|(gap, ahead)| gap - ahead);
         let mut right = row.right();
-        for (name, gap) in [("From Here", from_here), ("Gap", gap)] {
+        for (name, gap) in [(say("From Here"), from_here), (say("Gap"), gap)] {
             let Some(gap) = gap else { continue };
             let write = |right: f32, text: String, font, shade| {
                 ui.painter().text(pos2(right, row.center().y), Align2::RIGHT_CENTER, text, font, shade).left()
@@ -401,8 +468,8 @@ fn pick(listed: &[&Attempt], picked: Option<i64>, other: Option<i64>) -> Option<
 fn summary(attempt: &Attempt) -> String {
     let [part_one, part_two, total] =
         [attempt.part_one, attempt.part_two(), attempt.time].map(|time| time.map_or_else(|| MISSED.to_owned(), clock));
-    let result = if attempt.outcome == Outcome::Finished { "Finished" } else { result(attempt.outcome) };
-    format!("Attempt {}: (P1: {part_one}, P2: {part_two}, Total: {total}) - {result}", attempt.id)
+    let result = say(if attempt.outcome == Outcome::Finished { "Finished" } else { result(attempt.outcome) });
+    fill("Attempt {}: (P1: {}, P2: {}, Total: {}) - {}", &[&attempt.id, &part_one, &part_two, &total, &result])
 }
 
 fn signed(gap: i32) -> String {
@@ -417,8 +484,8 @@ fn signed(gap: i32) -> String {
 pub fn choose_recordings(ui: &mut Ui, recordings: &mut Option<PathBuf>) {
     ui.horizontal(|ui| {
         let chosen = recordings.as_ref().map(|path| path.display().to_string());
-        location(ui, chosen.as_deref(), "No Folder", BUTTON + 10.0);
-        if row_button(ui, "Browse")
+        location(ui, chosen.as_deref(), say("No Folder"), room_for(ui, &[say("Browse")]));
+        if row_button(ui, say("Browse"))
             && let Some(folder) = rfd::FileDialog::new().pick_folder()
         {
             *recordings = Some(folder);
@@ -438,7 +505,7 @@ impl Window {
         if let Some(ffmpeg) = self.ffmpeg.clone() {
             self.watch.advance(&ffmpeg, ui.ctx());
         }
-        title(ui, "Watch");
+        title(ui, say("Watch"));
         self.explain_attempts(ui);
         ui.spacing_mut().item_spacing.x = BETWEEN;
         ui.columns(2, |sides| {
@@ -456,7 +523,7 @@ impl Window {
         self.watch.controls(ui);
         self.config.playback_speed = self.watch.speed;
         if self.watch.pair().is_some() && self.watch.gaps.is_none() {
-            note(ui, "These runs are on different levels, so there is no gap to show.");
+            note(ui, say("These runs are on different levels, so there is no gap to show."));
         }
         self.watch_map(ui);
         ui.add_space(20.0);
@@ -472,10 +539,12 @@ impl Window {
             return;
         }
         if self.config.recordings.is_none() {
-            section(ui, "Recordings Folder");
+            section(ui, say("Recordings Folder"));
             note(
                 ui,
-                "The Watch page uses your local recordings to play back each attempt. Select the folder where OBS, Streamlabs or Meld recordings are saved.",
+                say(
+                    "The Watch page uses your local recordings to play back each attempt. Select the folder where OBS, Streamlabs or Meld recordings are saved.",
+                ),
             );
             let mut recordings = None;
             choose_recordings(ui, &mut recordings);
@@ -484,7 +553,9 @@ impl Window {
             ui.add_space(8.0);
             note(
                 ui,
-                "You don't have any attempts to watch yet. Keep this app open and record while you play, and your attempts will show up here after your first finish. To watch a video you already have, select Recording.",
+                say(
+                    "You don't have any attempts to watch yet. Keep this app open and record while you play, and your attempts will show up here after your first finish. To watch a video you already have, select Recording.",
+                ),
             );
         }
     }
@@ -546,7 +617,7 @@ impl Window {
         };
         match started {
             Ok(reading) => side.reading = Some(reading),
-            Err(error) => side.problem = Some(format!("The recording could not be opened: {error}")),
+            Err(error) => side.problem = Some(failure("The recording could not be opened: {}", &error)),
         }
     }
 
@@ -564,7 +635,7 @@ impl Window {
             let folder = watch_folder(&self.folder, index);
             let reason = reason.trim();
             let Some(replay) = Replay::load(&folder).filter(|_| ended.success()) else {
-                side.problem = Some(if reason.is_empty() { "That recording could not be read." } else { reason }.to_owned());
+                side.problem = Some(words::reason(if reason.is_empty() { "That recording could not be read." } else { reason }));
                 continue;
             };
             let video = side.file.clone().filter(|_| side.kind == Kind::Recording).unwrap_or_else(|| PathBuf::from(reason));
@@ -617,7 +688,7 @@ impl Window {
     }
 
     fn choose_run(&mut self, ui: &mut Ui, index: usize) {
-        section(ui, ["Video 1", "Video 2"][index]);
+        section(ui, [say("Video 1"), say("Video 2")][index]);
         let before = {
             let side = &self.watch.sides[index];
             (side.kind, side.attempt, side.file.clone())
@@ -628,12 +699,12 @@ impl Window {
         let other = self.watch.sides[1 - index].attempt;
         let side = &mut self.watch.sides[index];
         row(ui, |ui| {
-            ui.radio_value(&mut side.kind, Kind::Recording, "Recording");
-            ui.radio_value(&mut side.kind, Kind::Attempt, "Attempt");
+            ui.radio_value(&mut side.kind, Kind::Recording, say("Recording"));
+            ui.radio_value(&mut side.kind, Kind::Attempt, say("Attempt"));
             if side.kind == Kind::Attempt && has_map && has_folder {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     for (name, outcome) in
-                        [("Deaths", Some(Outcome::Failed)), ("Finishes", Some(Outcome::Finished)), ("All", None)]
+                        [(say("Deaths"), Some(Outcome::Failed)), (say("Finishes"), Some(Outcome::Finished)), (say("All"), None)]
                     {
                         if choice(ui, name, side.listed == outcome) {
                             side.listed = outcome;
@@ -646,9 +717,9 @@ impl Window {
         if side.kind == Kind::Recording {
             ui.horizontal(|ui| {
                 let chosen = side.file.as_ref().map(|path| path.display().to_string());
-                location(ui, chosen.as_deref(), "Choose a Video", BUTTON + 10.0);
-                if row_button(ui, "Browse")
-                    && let Some(path) = rfd::FileDialog::new().add_filter("Video", &["mkv", "mp4"]).pick_file()
+                location(ui, chosen.as_deref(), say("Choose a Video"), room_for(ui, &[say("Browse")]));
+                if row_button(ui, say("Browse"))
+                    && let Some(path) = rfd::FileDialog::new().add_filter(say("Video"), &["mkv", "mp4"]).pick_file()
                 {
                     side.file = Some(path);
                     side.forget();
@@ -659,7 +730,7 @@ impl Window {
             let listed: Vec<&Attempt> = watchable.iter().filter(is_listed).collect();
             side.attempt = pick(&listed, side.attempt, other);
             let picked = listed.iter().find(|attempt| Some(attempt.id) == side.attempt);
-            let shown = picked.map_or_else(|| "No Attempts".to_owned(), |attempt| summary(attempt));
+            let shown = picked.map_or_else(|| say("No Attempts").to_owned(), |attempt| summary(attempt));
             let list = egui::ComboBox::from_id_salt(("run", index)).width(ui.available_width()).selected_text(shown);
             ui.add_enabled_ui(has_folder && !watchable.is_empty(), |ui| {
                 list.show_ui(ui, |ui| {
@@ -697,9 +768,9 @@ impl Window {
             }
             _ => {
                 let waiting = side.reading.is_some().then_some(if side.kind == Kind::Attempt {
-                    "Finding your recording"
+                    say("Finding your recording")
                 } else {
-                    "Reading your video"
+                    say("Reading your video")
                 });
                 if let Some(text) = side.problem.as_deref().or(waiting) {
                     let text = RichText::new(text).color(if side.problem.is_some() { INK } else { QUIET });
@@ -741,7 +812,7 @@ impl Window {
 
 #[cfg(test)]
 mod tests {
-    use super::{Loaded, Start, pick};
+    use super::{Loaded, Start, Watch, pick};
     use crate::store::Attempt;
     use ninji_tracker::attempts::Outcome;
     use ninji_tracker::level::{Level, Section, Step};
@@ -797,6 +868,57 @@ mod tests {
             asked_for: None,
             is_finish: true,
         }
+    }
+
+    #[test]
+    fn both_videos_step_one_frame_at_a_time() {
+        let mut watch = Watch::default();
+        for (side, first) in watch.sides.iter_mut().zip([0, 500]) {
+            let mut run = loaded(4, 0);
+            run.timeline = Timeline::default();
+            (0..100).for_each(|step| run.timeline.add(first + step, step * 2));
+            side.loaded = Some(run);
+        }
+        watch.is_playing = true;
+        watch.position = 10.7;
+        watch.step(1.0);
+        assert_eq!((watch.frame(0), watch.frame(1)), (11, 511));
+        assert!(!watch.is_playing && !watch.needs_seek);
+        watch.step(-1.0);
+        assert_eq!((watch.frame(0), watch.frame(1)), (10, 510));
+        assert!(watch.needs_seek);
+        watch.move_to(0.0);
+        watch.step(-1.0);
+        assert_eq!((watch.frame(0), watch.frame(1)), (0, 500));
+        watch.move_to(watch.length());
+        watch.step(1.0);
+        assert_eq!(watch.position, watch.length());
+    }
+
+    #[test]
+    fn steps_pass_over_frames_missing_from_a_recording() {
+        let mut watch = Watch::default();
+        let (mut steady, mut uneven) = (loaded(4, 0), loaded(4, 0));
+        steady.timeline = Timeline::default();
+        uneven.timeline = Timeline::default();
+        (0..200).for_each(|frame| steady.timeline.add(frame, frame * 2));
+        (0..200).filter(|frame| frame % 5 != 3).for_each(|frame| uneven.timeline.add(frame, frame * 2));
+        watch.sides[0].loaded = Some(steady);
+        watch.sides[1].loaded = Some(uneven);
+        let clocks = |watch: &Watch| (watch.time(0), watch.time(1));
+        let forward: Vec<_> = (0..4)
+            .map(|_| {
+                watch.step(1.0);
+                clocks(&watch)
+            })
+            .collect();
+        assert_eq!(forward, [(2, 2), (4, 4), (8, 8), (10, 10)]);
+        watch.step(-1.0);
+        watch.step(-1.0);
+        assert_eq!(clocks(&watch), (4, 4));
+        watch.position = 3.4;
+        watch.settle();
+        assert_eq!(clocks(&watch), (8, 8));
     }
 
     #[test]

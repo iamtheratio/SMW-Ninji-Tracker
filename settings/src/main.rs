@@ -13,6 +13,7 @@ mod store;
 mod theme;
 mod tracker;
 mod watch;
+mod words;
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -34,10 +35,11 @@ use ninji_tracker::config::{Against, Config, find_ffmpeg};
 use ninji_tracker::control::{Command, Ended, Message, Report, Status};
 use ninji_tracker::emulator::{can_capture, emulators, played_on};
 use ninji_tracker::icons::Icon;
+use ninji_tracker::language::Language;
 use ninji_tracker::overlay::{SESSION, saved_runs, write_bests, write_icons, write_look, write_worst};
 use ninji_tracker::progress::Spot;
 use ninji_tracker::reader;
-use ninji_tracker::recording::cameras;
+use ninji_tracker::recording::{background, cameras};
 use ninji_tracker::tally::{Counts, Tally};
 use ninji_tracker::timeline::{SlowSpot, SlowSpots};
 use ninji_tracker::timer::clock;
@@ -47,6 +49,7 @@ use store::{Attempt, Store};
 use theme::{INK, QUIET, SIDEBAR, SURFACE, display, page_link, title};
 use tracker::Tracker;
 use watch::Watch;
+use words::{failure, say, speak};
 
 const RETRY: Duration = Duration::from_secs(3);
 const CAMERAS_AGE: Duration = Duration::from_secs(5);
@@ -131,7 +134,9 @@ impl Window {
     fn new(program: &Path, home: &Path, context: &egui::Context) -> Self {
         let folder = home.join("overlay");
         let loaded = Config::load(&folder.join("settings.txt"));
-        let config = loaded.as_ref().cloned().unwrap_or_default();
+        let mut config = loaded.as_ref().cloned().unwrap_or_default();
+        let is_set_up = config.set_up;
+        speak(*config.language.get_or_insert_with(|| if is_set_up { Language::English } else { words::of_windows() }));
         let typed_bests = config.bests.map(|best| best.map(clock).unwrap_or_default());
         let mut window = Self {
             page: Page::Live,
@@ -182,9 +187,9 @@ impl Window {
             picture_failed: false,
             steps: Vec::new(),
             step: 0,
-            problem: loaded
-                .err()
-                .map(|error| format!("Your settings could not be read, so changes won't be saved. Open the app again. {error}")),
+            problem: loaded.err().map(|error| {
+                failure("Your settings could not be read, so changes won't be saved. Open the app again. {}", &error)
+            }),
             confirming: false,
             copied_at: None,
         };
@@ -206,9 +211,13 @@ impl Window {
     fn open_store(&mut self) {
         match open_store(&self.folder) {
             Ok(store) => self.store = Some(store),
-            Err(error) => self.problem = Some(format!("Your attempts can't be saved: {error}")),
+            Err(error) => self.problem = Some(failure("Your attempts can't be saved: {}", &error)),
         }
         self.load_attempts();
+    }
+
+    pub fn language(&self) -> Language {
+        self.config.language.unwrap_or_default()
     }
 
     fn session(&self) -> Option<i64> {
@@ -218,12 +227,12 @@ impl Window {
     fn load_attempts(&mut self) {
         match self.store.as_ref().map(Store::attempts) {
             Some(Ok(attempts)) => self.attempts = attempts,
-            Some(Err(error)) => self.problem = Some(format!("Your attempts could not be read: {error}")),
+            Some(Err(error)) => self.problem = Some(failure("Your attempts could not be read: {}", &error)),
             None => {}
         }
         match self.store.as_ref().map(Store::bests) {
             Some(Ok(bests)) => self.tracked_bests = bests,
-            Some(Err(error)) => self.problem = Some(format!("Your best times could not be read: {error}")),
+            Some(Err(error)) => self.problem = Some(failure("Your best times could not be read: {}", &error)),
             None => {}
         }
     }
@@ -257,7 +266,7 @@ impl Window {
         self.load_attempts();
         match added {
             Some(Ok(attempt)) => self.keep_run(attempt, finish.is_some()),
-            Some(Err(error)) => self.problem = Some(format!("An attempt could not be saved: {error}")),
+            Some(Err(error)) => self.problem = Some(failure("An attempt could not be saved: {}", &error)),
             _ => {}
         }
     }
@@ -266,7 +275,7 @@ impl Window {
         self.receive(context);
         self.send(Command::StartOver);
         if let Some(Err(error)) = self.store.as_mut().map(Store::start_session) {
-            self.problem = Some(format!("A new session could not be saved: {error}"));
+            self.problem = Some(failure("A new session could not be saved: {}", &error));
         }
         self.removed = None;
     }
@@ -300,13 +309,13 @@ impl Window {
         let look = &self.config.look;
         let same_icons = self.saved.as_ref().is_some_and(|saved| saved.look.icons == look.icons);
         let icons = if same_icons { Ok(()) } else { write_icons(&self.folder, &look.icons) };
-        let written = icons.and_then(|()| write_look(&self.folder, look));
+        let written = icons.and_then(|()| write_look(&self.folder, look, self.language()));
         match written.and_then(|()| self.config.save(&self.folder.join("settings.txt"))) {
             Ok(()) => {
                 self.saved = Some(self.config.clone());
-                self.problem.take_if(|problem| problem.starts_with(UNSAVED));
+                self.problem.take_if(|problem| problem.starts_with(say(UNSAVED)));
             }
-            Err(error) => self.problem = Some(format!("{UNSAVED}: {error}")),
+            Err(error) => self.problem = Some(format!("{}: {error}", say(UNSAVED))),
         }
     }
 
@@ -376,7 +385,7 @@ impl Window {
                     self.send(command);
                 }
             }
-            Err(error) => self.problem = Some(format!("The tracker could not start: {error}")),
+            Err(error) => self.problem = Some(failure("The tracker could not start: {}", &error)),
         }
     }
 
@@ -413,7 +422,7 @@ impl Window {
         ui.label(RichText::new("Ninji Tracker").font(display(24.0)).color(INK));
         ui.add_space(18.0);
         for (page, name) in PAGES {
-            if page_link(ui, name, self.page == page) {
+            if page_link(ui, say(name), self.page == page) {
                 self.page = page;
                 self.picker = None;
                 self.review = None;
@@ -422,8 +431,8 @@ impl Window {
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             let needed = match self.report.map(|report| report.status) {
-                _ if self.ffmpeg.is_none() => "FFmpeg Is Missing".to_owned(),
-                Some(status @ (Status::WaitingForCamera | Status::LookingForTimer)) => status.text().to_owned(),
+                _ if self.ffmpeg.is_none() => say("FFmpeg Is Missing").to_owned(),
+                Some(status @ (Status::WaitingForCamera | Status::LookingForTimer)) => say(status.text()).to_owned(),
                 _ => return,
             };
             ui.label(RichText::new(needed).color(QUIET));
@@ -441,7 +450,7 @@ impl Window {
                 Page::Live => scrolling(ui, |ui| self.live(ui)),
                 Page::Attempts => self.history(ui),
                 Page::Overlay => {
-                    title(ui, "Overlay");
+                    title(ui, say("Overlay"));
                     ui.add_space(8.0);
                     self.preview(ui, ui.available_height() * PREVIEW_SHARE);
                     scrolling(ui, |ui| self.overlay(ui));
@@ -456,7 +465,7 @@ impl Window {
     fn show_problem(&mut self, ui: &mut Ui) {
         let Some(problem) = &self.problem else { return };
         let dismiss = |ui: &mut Ui| {
-            let dismissed = ui.button("Dismiss").clicked();
+            let dismissed = ui.button(say("Dismiss")).clicked();
             ui.add(egui::Label::new(RichText::new(problem).color(ui.visuals().error_fg_color)).wrap());
             dismissed
         };
@@ -489,6 +498,11 @@ fn in_background<T: Send + 'static>(context: &egui::Context, work: impl FnOnce()
     result
 }
 
+fn registry(key: &str, name: &str) -> Option<String> {
+    let output = background(Path::new("C:/Windows/System32/reg.exe")).args(["query", key, "/v", name]).output().ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 fn unix_seconds(at: SystemTime) -> Option<i64> {
     at.duration_since(UNIX_EPOCH).ok().and_then(|since| i64::try_from(since.as_secs()).ok())
 }
@@ -507,6 +521,7 @@ fn scrolling_within(ui: &mut Ui, widest: f32, contents: impl FnOnce(&mut Ui)) {
 impl eframe::App for Window {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let context = ui.ctx().clone();
+        speak(self.language());
         if let Some(list) = self.camera_list.as_ref().and_then(|list| list.try_recv().ok()) {
             (self.cameras, self.needs_newer_ffmpeg) = list;
         }
@@ -559,7 +574,8 @@ fn open_window() -> eframe::Result {
     let program = std::env::current_exe().unwrap_or_default();
     let home = program.parent().unwrap_or(Path::new(".")).to_path_buf();
     let Ok(_lock) = only_one(&home) else {
-        rfd::MessageDialog::new().set_title("SMW Ninji Tracker").set_description("Ninji Tracker is already open.").show();
+        speak(Config::load(&home.join("overlay/settings.txt")).ok().and_then(|config| config.language).unwrap_or_default());
+        rfd::MessageDialog::new().set_title("SMW Ninji Tracker").set_description(say("Ninji Tracker is already open.")).show();
         return Ok(());
     };
     let viewport = egui::ViewportBuilder::default().with_inner_size([1220.0, 860.0]).with_min_inner_size([1200.0, 560.0]);

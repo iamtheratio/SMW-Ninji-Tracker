@@ -16,7 +16,8 @@ use ninji_tracker::timer::clock;
 
 use crate::Window;
 use crate::map::{self, Run};
-use crate::theme::{self, BUTTON, OVERLAY_FONTS, duration, location, note, row, row_button, section};
+use crate::theme::{self, OVERLAY_FONTS, duration, location, note, room_for, row, row_button, section};
+use crate::words::{failure, fill, say};
 
 const STAGE: Color32 = theme::SIDEBAR;
 const STAGE_MARGIN: f32 = 20.0;
@@ -42,7 +43,7 @@ fn styles(ui: &mut Ui, label: &str, chosen: &mut [bool; 3]) {
     ui.push_id(label, |ui| {
         ui.horizontal(|ui| {
             for (name, on) in STYLES.into_iter().zip(chosen) {
-                ui.checkbox(on, name);
+                ui.checkbox(on, say(name));
             }
         });
     });
@@ -144,10 +145,10 @@ fn draw(
     let plain = solid(look.number_color);
     let times = (0..BESTS.len()).filter(|&index| look.bests[index]).map(|index| {
         let time = bests[index].map_or_else(|| "--".to_owned(), clock);
-        (BESTS[index], time, if golden[index] { GOLD } else { plain })
+        (say(BESTS[index]), time, if golden[index] { GOLD } else { plain })
     });
     let counts = NUMBERS.iter().zip(values).zip(look.shown).filter(|&(_, shown)| shown);
-    let counts = counts.map(|((&(_, name), value), _)| (name, value.clone(), plain));
+    let counts = counts.map(|((&(_, name), value), _)| (say(name), value.clone(), plain));
     write(&painter.with_clip_rect(panel), text, look, scale, look.run_fits(), &[times.collect(), counts.collect()]);
     round_corners(painter, panel, look.corner_radius as f32 * scale);
 }
@@ -211,29 +212,29 @@ impl Window {
             run.as_ref(),
         );
         if !self.font_previewed {
-            ui.label("The preview can't show this font. Your streaming app will use it if it's installed.");
+            ui.label(say("The preview can't show this font. Your streaming app will use it if it's installed."));
         }
     }
 
     pub fn overlay(&mut self, ui: &mut Ui) {
-        section(ui, "Browser Source");
+        section(ui, say("Browser Source"));
         self.browser_source(ui);
 
-        section(ui, "Show");
+        section(ui, say("Show"));
         let look = &mut self.config.look;
         let parts = |look: &Look| (look.shown, look.bests, look.map, look.chart);
         let before = parts(look);
         egui::Grid::new("show").spacing([28.0, 10.0]).show(ui, |ui| {
             for (label, shown) in BESTS.iter().zip(&mut look.bests) {
-                ui.checkbox(shown, *label);
+                ui.checkbox(shown, say(label));
             }
             ui.end_row();
             for ((_, label), shown) in NUMBERS.iter().zip(&mut look.shown) {
-                ui.checkbox(shown, *label);
+                ui.checkbox(shown, say(label));
             }
             ui.end_row();
-            ui.checkbox(&mut look.map, "Level Map");
-            ui.checkbox(&mut look.chart, "Pace Chart");
+            ui.checkbox(&mut look.map, say("Level Map"));
+            ui.checkbox(&mut look.chart, say("Pace Chart"));
         });
         if parts(look) != before {
             look.height = look.best_height();
@@ -247,19 +248,19 @@ impl Window {
             self.size(&mut sides[0]);
             self.level_map(&mut sides[1]);
         });
-        section(ui, "Text and Colors");
+        section(ui, say("Text and Colors"));
         ui.columns(2, |sides| {
             self.text(&mut sides[0]);
             self.colors(&mut sides[1]);
         });
         if !font_is_allowed(&self.font) {
-            ui.label("Use letters, numbers, spaces and hyphens in the font name.");
+            ui.label(say("Use letters, numbers, spaces and hyphens in the font name."));
         } else if self.config.look.font != self.font {
             self.config.look.font.clone_from(&self.font);
             self.font_previewed = theme::load_fonts(ui.ctx(), &self.font);
         }
         ui.add_space(10.0);
-        if ui.button("Use Default Look").clicked() {
+        if ui.button(say("Use Default Look")).clicked() {
             let look = Look { icons: self.config.look.icons.clone(), ..Look::default() };
             self.config.look = look.fitted();
             self.font.clone_from(&self.config.look.font);
@@ -269,9 +270,9 @@ impl Window {
     }
 
     fn size(&mut self, ui: &mut Ui) {
-        section(ui, "Size");
+        section(ui, say("Size"));
         ui.horizontal(|ui| {
-            for (label, width, label_size, number_size) in [("Wide Strip", 1080, 26, 60), ("Side Panel", 300, 15, 34)] {
+            for (label, width, label_size, number_size) in [(say("Wide Strip"), 1080, 26, 60), (say("Side Panel"), 300, 15, 34)] {
                 if ui.button(label).clicked() {
                     let look = Look { width, label_size, number_size, screens: 0, ..self.config.look.clone() };
                     self.config.look = look.fitted();
@@ -280,71 +281,71 @@ impl Window {
         });
         let look = &mut self.config.look;
         grid(ui, "size", |ui| {
-            number(ui, "Width", &mut look.width, WIDTHS);
-            number(ui, "Height", &mut look.height, HEIGHTS);
-            number(ui, "Corner Radius", &mut look.corner_radius, CORNERS);
+            number(ui, say("Width"), &mut look.width, WIDTHS);
+            number(ui, say("Height"), &mut look.height, HEIGHTS);
+            number(ui, say("Corner Radius"), &mut look.corner_radius, CORNERS);
         });
     }
 
     fn level_map(&mut self, ui: &mut Ui) {
-        section(ui, "Level Map");
+        section(ui, say("Level Map"));
         let look = &mut self.config.look;
         grid(ui, "map", |ui| {
             let mut screens = look.screens();
-            number(ui, "Screens Shown", &mut screens, SCREENS);
+            number(ui, say("Screens Shown"), &mut screens, SCREENS);
             if screens != look.screens() {
                 look.screens = screens;
                 look.height = look.best_height();
             }
-            number(ui, "Icon Size", &mut look.icon_size, ICON_SIZES);
+            number(ui, say("Icon Size"), &mut look.icon_size, ICON_SIZES);
         });
     }
 
     fn text(&mut self, ui: &mut Ui) {
         let look = &mut self.config.look;
         grid(ui, "text", |ui| {
-            let name = ui.label("Font");
+            let name = ui.label(say("Font"));
             ui.allocate_ui_with_layout(vec2(270.0, ROW), Layout::left_to_right(Align::Center), |ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.font).desired_width(130.0)).labelled_by(name.id);
-                egui::ComboBox::from_id_salt("fonts").selected_text("Pick a Font").show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("fonts").selected_text(say("Pick a Font")).show_ui(ui, |ui| {
                     for (font, ..) in OVERLAY_FONTS {
                         ui.selectable_value(&mut self.font, font.to_owned(), font);
                     }
                 });
             });
             ui.end_row();
-            ui.label("Label Case");
-            let chosen = Case::ALL.into_iter().find(|&(case, _)| case == look.label_case).map_or("", |(_, name)| name);
+            ui.label(say("Label Case"));
+            let chosen = Case::ALL.into_iter().find(|&(case, _)| case == look.label_case).map_or("", |(_, name)| say(name));
             egui::ComboBox::from_id_salt("case").selected_text(chosen).show_ui(ui, |ui| {
                 for (case, name) in Case::ALL {
-                    ui.selectable_value(&mut look.label_case, case, name);
+                    ui.selectable_value(&mut look.label_case, case, say(name));
                 }
             });
             ui.end_row();
-            styles(ui, "Label Style", &mut look.label_style);
-            styles(ui, "Number Style", &mut look.number_style);
-            number(ui, "Label Size", &mut look.label_size, TEXT_SIZES);
-            number(ui, "Number Size", &mut look.number_size, TEXT_SIZES);
+            styles(ui, say("Label Style"), &mut look.label_style);
+            styles(ui, say("Number Style"), &mut look.number_style);
+            number(ui, say("Label Size"), &mut look.label_size, TEXT_SIZES);
+            number(ui, say("Number Size"), &mut look.number_size, TEXT_SIZES);
         });
     }
 
     fn colors(&mut self, ui: &mut Ui) {
         let look = &mut self.config.look;
         grid(ui, "colors", |ui| {
-            color(ui, "Labels", &mut look.label_color);
-            color(ui, "Numbers", &mut look.number_color);
-            color(ui, "Bottom Line", &mut look.accent_color);
-            color(ui, "Background", &mut look.background_color);
-            number(ui, "Opacity (%)", &mut look.background_opacity, 0..=100);
+            color(ui, say("Labels"), &mut look.label_color);
+            color(ui, say("Numbers"), &mut look.number_color);
+            color(ui, say("Bottom Line"), &mut look.accent_color);
+            color(ui, say("Background"), &mut look.background_color);
+            number(ui, say("Opacity (%)"), &mut look.background_opacity, 0..=100);
         });
     }
 
     fn personal_bests(&mut self, ui: &mut Ui) {
-        section(ui, "Personal Bests");
-        note(ui, "These are read from the top left of your game. Type them here if your video hides that corner.");
+        section(ui, say("Personal Bests"));
+        note(ui, say("These are read from the top left of your game. Type them here if your video hides that corner."));
         row(ui, |ui| {
             for (index, label) in BESTS.into_iter().enumerate().filter(|&(index, _)| index != SUM_OF_BEST) {
-                let name = ui.label(label);
+                let name = ui.label(say(label));
                 let tracked = self.tracked_bests[index].map_or_else(|| "--".to_owned(), clock);
                 let text = &mut self.typed_bests[index];
                 let typed = ui.add(egui::TextEdit::singleline(text).hint_text(tracked).desired_width(64.0)).labelled_by(name.id);
@@ -355,21 +356,25 @@ impl Window {
             }
         });
         if self.typed_bests.iter().any(|text| !text.trim().is_empty() && read_time(text).is_none()) {
-            ui.label("Type each time in seconds, like 29.86.");
+            ui.label(say("Type each time in seconds, like 29.86."));
         }
     }
 
     pub fn browser_source(&mut self, ui: &mut Ui) {
         let place = self.folder.join(PAGE_NAME).display().to_string();
         let Look { width, height, .. } = self.config.look;
-        note(ui, &format!("Add a Browser source, tick Local file and paste this in. Set it to {width} wide and {height} high."));
+        note(
+            ui,
+            &fill("Add a Browser source, tick Local file and paste this in. Set it to {} wide and {} high.", &[&width, &height]),
+        );
         ui.horizontal(|ui| {
-            location(ui, Some(&place), "", BUTTON + 10.0);
             let copied = self.copied_at.is_some_and(|at| at.elapsed().as_secs() < 3);
-            if row_button(ui, if copied { "Copied" } else { "Copy" }) {
+            let name = if copied { say("Copied") } else { say("Copy") };
+            location(ui, Some(&place), "", room_for(ui, &[name]));
+            if row_button(ui, name) {
                 match copy(&place) {
                     Ok(()) => self.copied_at = Some(std::time::Instant::now()),
-                    Err(error) => self.problem = Some(format!("The location could not be copied: {error}")),
+                    Err(error) => self.problem = Some(failure("The location could not be copied: {}", &error)),
                 }
             }
         });

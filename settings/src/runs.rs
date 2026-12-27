@@ -11,6 +11,7 @@ use crate::Window;
 use crate::compare::KnownLevel;
 use crate::store::Attempt;
 use crate::theme::{note, section};
+use crate::words::{failure, fill, say};
 
 const KEPT_MAP: &str =
     "Your finish didn't match this map, so the map wasn't changed. Press Start New Level on the Compare page to start over.";
@@ -34,8 +35,8 @@ fn choose(against: Against, has_recording: bool, runs: &[(i64, u32)], best: Opti
 
 pub fn describe(attempt: &Attempt) -> String {
     let time = attempt.time.map(clock).unwrap_or_default();
-    let date = attempt.date.as_deref().unwrap_or("Unknown Date");
-    format!("Attempt {}: {time}, {date}", attempt.id)
+    let date = attempt.date.as_deref().unwrap_or(say("Unknown Date"));
+    fill("Attempt {}: {}, {}", &[&attempt.id, &time, &date])
 }
 
 impl Window {
@@ -65,7 +66,7 @@ impl Window {
             Ok(()) => {
                 self.viewable.insert(attempt);
             }
-            Err(error) => self.problem = Some(format!("That run could not be saved: {error}")),
+            Err(error) => self.problem = Some(failure("That run could not be saved: {}", &error)),
         }
         if is_finish {
             self.find_runs();
@@ -74,7 +75,7 @@ impl Window {
 
     fn save_run(&mut self, attempt: i64, run: &Level) {
         if let Err(error) = save_run(&self.folder, attempt, run) {
-            self.problem = Some(format!("That run could not be saved for comparing: {error}"));
+            self.problem = Some(failure("That run could not be saved for comparing: {}", &error));
         } else {
             self.viewable.insert(attempt);
         }
@@ -101,7 +102,7 @@ impl Window {
             self.compared = None;
             self.find_runs();
         } else {
-            self.problem = Some(KEPT_MAP.to_owned());
+            self.problem = Some(say(KEPT_MAP).to_owned());
         }
     }
 
@@ -115,9 +116,9 @@ impl Window {
 
     fn describe_best(&self) -> String {
         let chosen = self.chosen_run().and_then(|run| self.attempts.iter().find(|attempt| attempt.id == run));
-        let raced = chosen.map_or_else(|| "your recording".to_owned(), describe);
+        let raced = chosen.map_or_else(|| say("your recording").to_owned(), describe);
         match self.full_run_best().filter(|&best| !holds_best(&self.runs, Some(best))) {
-            Some(best) => format!("Your {} PB has no saved run, so you're racing {raced} until you beat it.", clock(best)),
+            Some(best) => fill("Your {} PB has no saved run, so you're racing {} until you beat it.", &[&clock(best), &raced]),
             None => raced,
         }
     }
@@ -137,7 +138,7 @@ impl Window {
     }
 
     pub fn choose_comparison(&mut self, ui: &mut Ui) {
-        section(ui, "Compare Against");
+        section(ui, say("Compare Against"));
         let picked = match self.config.against {
             Against::Attempt(attempt) => attempt,
             _ => self.runs.last().map_or(0, |&(attempt, _)| attempt),
@@ -145,9 +146,9 @@ impl Window {
         let against = &mut self.config.against;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 24.0;
-            ui.radio_value(against, Against::Recording, "Recording");
-            ui.radio_value(against, Against::LatestBest, "Latest PB");
-            ui.radio_value(against, Against::Attempt(picked), "Another Finished Run");
+            ui.radio_value(against, Against::Recording, say("Recording"));
+            ui.radio_value(against, Against::LatestBest, say("Latest PB"));
+            ui.radio_value(against, Against::Attempt(picked), say("Another Finished Run"));
         });
         ui.add_space(8.0);
         if self.config.against == Against::Recording {
@@ -159,7 +160,7 @@ impl Window {
             return;
         }
         if self.runs.is_empty() {
-            note(ui, "Finish a run to compare against it. Each finish from now on is saved.");
+            note(ui, say("Finish a run to compare against it. Each finish from now on is saved."));
             return;
         }
         let finished = |id: i64| self.attempts.iter().find(|attempt| attempt.id == id);

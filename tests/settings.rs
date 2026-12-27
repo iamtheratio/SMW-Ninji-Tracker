@@ -2,6 +2,7 @@ use ninji_tracker::area::Area;
 use ninji_tracker::attempts::{Ending, Outcome};
 use ninji_tracker::config::{Against, Config, read_time};
 use ninji_tracker::control::{Command, Ended, Message, Reached, Report, Status};
+use ninji_tracker::language::Language;
 use ninji_tracker::look::{Case, Look};
 use ninji_tracker::progress::Spot;
 use ninji_tracker::tally::{Counts, Tally};
@@ -63,6 +64,7 @@ fn settings_survive_being_saved() {
         ..Look::default()
     };
     let config = Config {
+        language: Some(Language::German),
         camera: "Cam Link 4K".to_owned(),
         shortest_attempt: 350,
         playback_speed: 25,

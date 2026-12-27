@@ -6,6 +6,8 @@ use crate::timer::Place;
 
 pub const FRAMES_PER_SECOND: u32 = 60;
 const TIME_PER_FRAME: u32 = 2;
+const FIRST_TICKS: usize = 30;
+const LONG_PAUSE: u32 = 60;
 const NEAR_THE_PIPE: u32 = 30;
 const LONGEST: usize = 40_000;
 const PAST_THE_START: i32 = 16;
@@ -90,7 +92,9 @@ impl Timeline {
     }
 
     pub fn start(&self) -> u32 {
-        self.0.first().map_or(0, |&(frame, time)| frame.saturating_sub(time / TIME_PER_FRAME))
+        let zero = |&(frame, time): &(u32, u32)| frame.saturating_sub(time / TIME_PER_FRAME);
+        let running = self.0.iter().filter(|&&(_, time)| time > 0).take(FIRST_TICKS).map(zero).min();
+        running.or_else(|| self.0.first().map(zero)).unwrap_or(0)
     }
 
     pub fn end(&self) -> u32 {
@@ -105,6 +109,38 @@ impl Timeline {
     pub fn time_at(&self, frame: u32) -> u32 {
         let next = self.0.partition_point(|&(seen, _)| seen <= frame);
         self.0[..next].last().map_or(0, |&(_, time)| time)
+    }
+
+    fn pause_after(&self, origin: u32) -> Option<[(u32, u32); 2]> {
+        let later = self.0.windows(2).filter(|pair| pair[1].0 > origin);
+        later.map(|pair| [pair[0], pair[1]]).find(|[before, after]| after.0 - before.0 >= LONG_PAUSE)
+    }
+
+    pub fn hold_after(&self, origin: u32) -> u32 {
+        self.pause_after(origin).map_or(0, |[before, after]| after.0 - before.0 - 1)
+    }
+
+    pub fn steps_after(&self, origin: u32, hold: u32) -> u32 {
+        let last = self.0.last().map_or(0, |&(_, time)| time);
+        let ticks = last.saturating_sub(self.time_at(origin)) / TIME_PER_FRAME;
+        ticks + if self.pause_after(origin).is_some() { hold } else { 0 }
+    }
+
+    pub fn frame_after(&self, origin: u32, steps: u32, hold: u32) -> u32 {
+        let from = self.time_at(origin);
+        let mut ticks = steps;
+        if let Some([before, after]) = self.pause_after(origin) {
+            let until = before.1.saturating_sub(from) / TIME_PER_FRAME;
+            if (until + 1..=until + hold).contains(&steps) {
+                return (before.0 + steps - until).min(after.0 - 1);
+            }
+            ticks -= if steps > until { hold } else { 0 };
+        }
+        let clock = from + ticks * TIME_PER_FRAME;
+        let next = self.0.partition_point(|&(_, seen)| seen <= clock);
+        let Some(&(frame, time)) = self.0[..next].last() else { return origin };
+        let past = if next == self.0.len() { (clock - time) / TIME_PER_FRAME } else { 0 };
+        (frame + past).max(origin)
     }
 
     pub fn part_two(&self, run: &Level) -> Option<(u32, u32)> {
@@ -305,6 +341,26 @@ mod tests {
     }
 
     #[test]
+    fn runs_line_up_when_the_clock_starts_ticking() {
+        let line_of = |beats: &[(u32, u32)]| {
+            let mut timeline = Timeline::default();
+            beats.iter().for_each(|&(frame, time)| timeline.add(frame, time));
+            timeline
+        };
+        let short_wait = line_of(&[(100, 0), (103, 2), (104, 4), (105, 6), (106, 8)]);
+        let long_wait = line_of(&[(200, 0), (204, 2), (205, 4), (206, 6), (207, 8)]);
+        let uneven = line_of(&[(300, 0), (304, 4), (305, 6), (307, 10), (308, 12)]);
+        assert_eq!([&short_wait, &long_wait, &uneven].map(Timeline::start), [102, 203, 302]);
+        for step in 0..5 {
+            let time = |timeline: &Timeline| timeline.time_at(timeline.start() + step);
+            assert_eq!(time(&short_wait), step * 2);
+            assert_eq!(time(&long_wait), step * 2);
+            assert!(time(&uneven) <= step * 2 && time(&uneven) + 2 >= step * 2);
+        }
+        assert_eq!(line_of(&[(50, 0)]).start(), 50);
+    }
+
+    #[test]
     fn the_clock_waits_in_the_pipe() {
         let run = run(4);
         let timeline = timeline_of(&run);
@@ -318,12 +374,32 @@ mod tests {
     }
 
     #[test]
+    fn runs_keep_the_same_clock_after_different_pipes() {
+        let line_of = |pipe_at: u32, pause: u32| {
+            let mut timeline = Timeline::default();
+            (0..=pipe_at).for_each(|step| timeline.add(step, step * 2));
+            (pipe_at + 1..400).for_each(|step| timeline.add(step + pause, step * 2));
+            timeline
+        };
+        let (early, late) = (line_of(100, 130), line_of(120, 134));
+        let hold = early.hold_after(0).max(late.hold_after(0));
+        let clock = |timeline: &Timeline, steps| timeline.time_at(timeline.frame_after(0, steps, hold));
+        assert_eq!((early.hold_after(0), late.hold_after(0)), (130, 134));
+        assert_eq!((clock(&early, 100), clock(&late, 100)), (200, 200));
+        assert_eq!((clock(&early, 180), clock(&late, 180)), (200, 240));
+        for steps in 255..=early.steps_after(0, hold) {
+            assert_eq!(clock(&early, steps), clock(&late, steps));
+        }
+        assert_eq!(early.frame_after(0, early.steps_after(0, hold), hold), early.end());
+    }
+
+    #[test]
     fn a_new_attempt_starts_the_timeline_again() {
         let mut timeline = Timeline::default();
         for (frame, time) in [(10, 0), (11, 2), (12, 2), (50, 0), (54, 6)] {
             timeline.add(frame, time);
         }
-        assert_eq!((timeline.start(), timeline.end()), (50, 54));
+        assert_eq!((timeline.start(), timeline.end()), (51, 54));
     }
 
     #[test]

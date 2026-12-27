@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use crate::bests::Bests;
 use crate::files::{replace, replace_bytes};
 use crate::icons::{self, Icon};
+use crate::language::Language;
 use crate::level::Level;
-use crate::look::Look;
+use crate::look::{BESTS, Look, NUMBERS};
 use crate::progress::Progress;
 use crate::tally::Counts;
 use crate::timeline::SlowSpot;
@@ -18,6 +19,14 @@ const ENDED: &str = "ended";
 const RUNS: &str = "runs";
 const LEVEL_SCRIPT: &str = "level.js";
 const PICTURES: [&str; 2] = ["level-1.bmp", "level-2.bmp"];
+pub const LABELS: [&str; 6] = [
+    "Map will be generated after first completed run.",
+    "Section {}, Screen {}",
+    "Last Finish",
+    "Stopped",
+    "Turned Back",
+    "Slower",
+];
 const PAGE: &str = include_str!("../assets/overlay.html");
 
 pub struct Overlay {
@@ -31,8 +40,14 @@ pub fn script(counts: &Counts) -> String {
     format!("show({{\"attempts\":{attempts},\"failed\":{failed},\"finished\":{finished},\"played\":{played_seconds}}});\n")
 }
 
-pub fn write_look(folder: &Path, look: &Look) -> io::Result<()> {
-    replace(&folder.join("look.js"), &look.script())
+fn words_script(language: Language) -> String {
+    let labels = NUMBERS.into_iter().map(|(_, name)| name).chain(BESTS).chain(LABELS);
+    let said: Vec<String> = labels.map(|english| format!("\"{english}\":\"{}\"", language.say(english))).collect();
+    format!("words(\"{}\",{{{}}});\n", language.code(), said.join(","))
+}
+
+pub fn write_look(folder: &Path, look: &Look, language: Language) -> io::Result<()> {
+    replace(&folder.join("look.js"), &(look.script() + &words_script(language)))
 }
 
 pub fn write_icons(folder: &Path, chosen: &[Icon; 2]) -> io::Result<()> {

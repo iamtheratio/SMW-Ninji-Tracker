@@ -64,6 +64,10 @@ pub(crate) fn file_address(path: &Path) -> OsString {
     address
 }
 
+fn seek_to(frame: u32) -> String {
+    format!("{:.6}", (f64::from(frame) - EARLY).max(0.0) / f64::from(FRAMES_PER_SECOND))
+}
+
 fn video_options(path: &Path, decoder: &str) -> io::Result<Vec<OsString>> {
     let kind = path.extension().unwrap_or_default().to_ascii_lowercase();
     let format = match kind.to_str() {
@@ -90,6 +94,7 @@ fn camera_options(name: &str) -> io::Result<Vec<OsString>> {
 
 const FRAMES_AHEAD: usize = 2;
 const ANY_DECODER: &str = "auto";
+const EARLY: f64 = 0.25;
 const QUICK_TO_START: &str = "none";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,7 +219,7 @@ impl Footage {
         let crop = game_crop(place);
         let filter = format!("fps={FRAMES_PER_SECOND}/{step},{fit},{crop},scale={shown_wide}:{shown_tall},setsar=1");
         let mut child = quiet(ffmpeg)
-            .args(["-v", "error", "-ss", &format!("{:.4}", f64::from(from) / f64::from(FRAMES_PER_SECOND))])
+            .args(["-v", "error", "-ss", &seek_to(from)])
             .args(video_options(video, ANY_DECODER)?)
             .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &filter])
             .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
@@ -249,13 +254,22 @@ impl Drop for Footage {
 
 #[cfg(test)]
 mod tests {
-    use super::{camera_names, camera_options, game_crop};
+    use super::{camera_names, camera_options, game_crop, seek_to};
     use crate::timer::Place;
 
     #[test]
     fn the_game_crop_stays_inside_the_video() {
         assert_eq!(game_crop(Place { left: 120.0, top: 0.0, wide: 2.8125, tall: 2.4 }), "crop=1440:1075:240:0");
         assert_eq!(game_crop(Place { left: -10.0, top: -6.0, wide: 4.0, tall: 2.5 }), "crop=1920:1080:0:0");
+    }
+
+    #[test]
+    fn a_video_opens_just_before_the_wanted_frame() {
+        assert_eq!(seek_to(0), "0.000000");
+        for frame in 1..200_u32 {
+            let seconds: f64 = seek_to(frame).parse().unwrap();
+            assert!(seconds < f64::from(frame) / 60.0 - 0.001 && seconds > f64::from(frame - 1) / 60.0 + 0.001);
+        }
     }
 
     #[test]

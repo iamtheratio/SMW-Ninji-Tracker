@@ -12,7 +12,8 @@ use ninji_tracker::timeline::SlowSpots;
 use ninji_tracker::timer::clock;
 
 use crate::Window;
-use crate::theme::{ACCENT, BUTTON, CONTROL, INK, QUIET, SUNKEN, WHOLE, display, location, row_button, section, title};
+use crate::theme::{ACCENT, CONTROL, INK, QUIET, SUNKEN, WHOLE, display, location, room_for, row_button, section, title};
+use crate::words::{self, failure, fill, say};
 
 const LONGEST_REASON: u64 = 500;
 const TILE: f32 = 56.0;
@@ -82,42 +83,42 @@ pub fn section_map(ui: &mut Ui, known: &KnownLevel, index: usize, scale: f32, wi
 
 impl Window {
     pub fn compare(&mut self, ui: &mut Ui) {
-        title(ui, "Compare");
+        title(ui, say("Compare"));
         ui.add_space(14.0);
         self.choose_comparison(ui);
         self.map_progress(ui);
         let mut is_new_level = false;
         if let Some(known) = &self.level {
-            section(ui, &format!("Finish {}", clock(known.level.total)));
+            section(ui, &fill("Finish {}", &[&clock(known.level.total)]));
             let widest = known.level.sections.iter().map(|section| section.width).max().unwrap_or(1);
             for index in 0..known.level.sections.len() {
                 ui.add_space(6.0);
-                ui.label(RichText::new(format!("Section {}", index + 1)).color(QUIET));
+                ui.label(RichText::new(fill("Section {}", &[&(index + 1)])).color(QUIET));
                 section_map(ui, known, index, ui.available_width() / widest as f32, true);
             }
             ui.add_space(10.0);
             let is_waiting = self.config.regenerate_map;
             ui.horizontal(|ui| {
-                if ui.button(if is_waiting { "Cancel" } else { "Regenerate Map" }).clicked() {
+                if ui.button(if is_waiting { say("Cancel") } else { say("Regenerate Map") }).clicked() {
                     self.config.regenerate_map = !is_waiting;
                 }
                 let text = if is_waiting {
-                    "Your map will be regenerated from your next finish."
+                    say("Your map will be regenerated from your next finish.")
                 } else {
-                    "Map looks wrong? Get a new one from your next finish. Your attempts and comparison stay the same."
+                    say("Map looks wrong? Get a new one from your next finish. Your attempts and comparison stay the same.")
                 };
                 ui.label(RichText::new(text).color(QUIET));
             });
             ui.horizontal(|ui| {
-                is_new_level = ui.button("Start New Level").clicked();
-                ui.label(RichText::new("Clears this map. Your next finish or recording makes the new one.").color(QUIET));
+                is_new_level = ui.button(say("Start New Level")).clicked();
+                ui.label(RichText::new(say("Clears this map. Your next finish or recording makes the new one.")).color(QUIET));
             });
         }
         if is_new_level {
             self.start_new_level(ui.ctx());
         }
         ui.columns(2, |sides| {
-            for (runner, name) in ["Your Icon", "Comparison Icon"].into_iter().enumerate() {
+            for (runner, name) in [say("Your Icon"), say("Comparison Icon")].into_iter().enumerate() {
                 section(&mut sides[runner], name);
                 self.choose_icon(&mut sides[runner], runner);
             }
@@ -130,7 +131,7 @@ impl Window {
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Building the map from your video. This happens once.");
+                ui.label(say("Building the map from your video. This happens once."));
             });
         }
     }
@@ -138,17 +139,18 @@ impl Window {
     pub fn choose_recording(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let chosen = self.config.personal_best.as_ref().map(|path| path.display().to_string());
-            let buttons = if chosen.is_some() { 2.0 } else { 1.0 };
-            location(ui, chosen.as_deref(), "No Recording", buttons * (BUTTON + 10.0));
-            if row_button(ui, "Browse")
-                && let Some(path) = rfd::FileDialog::new().add_filter("Video", &["mkv", "mp4"]).pick_file()
+            let buttons = [say("Browse"), say("Remove")];
+            let shown = if chosen.is_some() { &buttons[..] } else { &buttons[..1] };
+            location(ui, chosen.as_deref(), say("No Recording"), room_for(ui, shown));
+            if row_button(ui, say("Browse"))
+                && let Some(path) = rfd::FileDialog::new().add_filter(say("Video"), &["mkv", "mp4"]).pick_file()
             {
                 self.config.personal_best = Some(path);
                 self.config.against = Against::Recording;
                 self.forget_level(ui.ctx());
                 self.start_study();
             }
-            if chosen.is_some() && row_button(ui, "Remove") {
+            if chosen.is_some() && row_button(ui, say("Remove")) {
                 self.start_new_level(ui.ctx());
             }
         });
@@ -166,7 +168,7 @@ impl Window {
             for (icon, picture) in &self.icons {
                 let selected = self.config.look.icons[runner] == *icon;
                 let (rect, response) = ui.allocate_exact_size(vec2(TILE, TILE), Sense::click());
-                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, icon.name()));
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, say(icon.name())));
                 let lit = selected || response.hovered();
                 ui.painter().rect_filled(rect, 6.0, if lit { CONTROL } else { SUNKEN });
                 if selected || response.has_focus() {
@@ -180,14 +182,14 @@ impl Window {
                         ui.painter().circle_filled(rect.center(), 9.0, INK);
                     }
                 }
-                if response.on_hover_text(icon.name()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if response.on_hover_text(say(icon.name())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     chosen = Some(icon.clone());
                 }
             }
         });
-        if ui.push_id(runner, |ui| ui.horizontal(|ui| ui.button("Upload Image").clicked()).inner).inner
+        if ui.push_id(runner, |ui| ui.horizontal(|ui| ui.button(say("Upload Image")).clicked()).inner).inner
             && let Some(ffmpeg) = &self.ffmpeg
-            && let Some(image) = rfd::FileDialog::new().add_filter("Image", &IMAGE_KINDS).pick_file()
+            && let Some(image) = rfd::FileDialog::new().add_filter(say("Image"), &IMAGE_KINDS).pick_file()
         {
             match icons::import(ffmpeg, &image, &self.folder) {
                 Ok(icon) => {
@@ -195,7 +197,7 @@ impl Window {
                     self.saved = None;
                     chosen = Some(icon);
                 }
-                Err(error) => self.problem = Some(format!("That image could not be used: {error}")),
+                Err(error) => self.problem = Some(failure("That image could not be used: {}", &error)),
             }
         }
         if let Some(icon) = chosen {
@@ -234,7 +236,7 @@ impl Window {
         };
         match Study::start(&self.program, ffmpeg, video, &self.folder) {
             Ok(study) => self.study = Some(study),
-            Err(error) => self.problem = Some(format!("The recording could not be opened: {error}")),
+            Err(error) => self.problem = Some(failure("The recording could not be opened: {}", &error)),
         }
     }
 
@@ -249,7 +251,7 @@ impl Window {
         self.level = KnownLevel::load(&self.folder, context).filter(|_| ended.success());
         if self.level.is_none() {
             let reason = reason.trim();
-            self.problem = Some(if reason.is_empty() { "That recording could not be read." } else { reason }.to_owned());
+            self.problem = Some(words::reason(if reason.is_empty() { "That recording could not be read." } else { reason }));
             return;
         }
         let look = &mut self.config.look;

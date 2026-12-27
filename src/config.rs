@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::area::Area;
 use crate::bests::{self, Bests, GameBests};
 use crate::files::{read_or_set_aside, replace};
+use crate::language::Language;
 use crate::look::Look;
 
 const LARGEST_FILE: u64 = 64 * 1024;
@@ -39,6 +40,7 @@ pub const PLAYBACK_SPEEDS: [u32; 5] = [25, 50, 75, 100, 200];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
+    pub language: Option<Language>,
     pub camera: String,
     pub area: Option<Area>,
     pub ffmpeg: Option<PathBuf>,
@@ -68,6 +70,7 @@ pub fn read_time(text: &str) -> Option<u32> {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            language: None,
             camera: String::new(),
             area: None,
             ffmpeg: None,
@@ -94,6 +97,7 @@ impl Config {
         let mut config = Self::default();
         for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
             match name {
+                "language" => config.language = Language::from_code(value),
                 "camera" => config.camera = value.to_owned(),
                 "game-area" => config.area = Area::parse(value),
                 "game-bests" => config.game_bests = bests::parse(value),
@@ -135,6 +139,9 @@ impl Config {
             if let Some(path) = path.as_deref().and_then(Path::to_str) {
                 text += &format!("{name}={path}\n");
             }
+        }
+        if let Some(language) = self.language {
+            text += &format!("language={}\n", language.code());
         }
         if self.regenerate_map {
             text += "regenerate-map=yes\n";

@@ -11,6 +11,7 @@ use crate::live::key;
 use crate::map::{BEHIND, color, start};
 use crate::runs::describe;
 use crate::theme::{ACCENT, INK, QUIET, SUNKEN, WHOLE, display, note, section, title};
+use crate::words::{fill, say};
 
 const MOST_SPOTS: usize = 5;
 const CHART: f32 = 150.0;
@@ -190,20 +191,23 @@ impl Review {
     }
 
     fn list(&mut self, ui: &mut Ui) {
-        section(ui, "Slow Spots");
+        section(ui, say("Slow Spots"));
         if self.spots.is_empty() {
-            note(ui, if self.paces.len() < 2 { "This attempt ended too early to compare." } else { "None in this attempt." });
+            note(
+                ui,
+                if self.paces.len() < 2 { say("This attempt ended too early to compare.") } else { say("None in this attempt.") },
+            );
         }
         for spot in &self.spots {
             ui.horizontal(|ui| {
-                if ui.button("Show").clicked() {
+                if ui.button(say("Show")).clicked() {
                     self.look_at = Some((spot.section, (spot.from + spot.to) / 2));
                 }
                 let lost = format!("+{}", clock(spot.loss.unsigned_abs()));
                 ui.label(RichText::new(lost).font(display(18.0)).color(BEHIND));
-                ui.label(RichText::new(spot.why.text()).color(INK));
+                ui.label(RichText::new(say(spot.why.text())).color(INK));
                 let screen = (spot.from + spot.to) / 2 / SCREEN + 1;
-                ui.label(RichText::new(format!("Section {}, Screen {screen}", spot.section + 1)).color(QUIET));
+                ui.label(RichText::new(fill("Section {}, Screen {}", &[&(spot.section + 1), &screen])).color(QUIET));
             });
         }
     }
@@ -214,7 +218,7 @@ impl Window {
         let Some(attempt) = self.attempts.iter().find(|attempt| attempt.id == id) else { return };
         let saved = Level::load(&run_file(&self.folder, id));
         let Some((known, run)) = self.level.as_ref().zip(saved).filter(|(known, run)| known.level.holds(run)) else {
-            self.problem = Some("That attempt can't be shown on the current map.".to_owned());
+            self.problem = Some(say("That attempt can't be shown on the current map.").to_owned());
             return;
         };
         let failed = attempt.outcome == Outcome::Failed;
@@ -238,13 +242,13 @@ impl Window {
         let Some(review) = &mut self.review else { return };
         let mut is_closed = false;
         ui.horizontal(|ui| {
-            is_closed = ui.button("Back").clicked();
+            is_closed = ui.button(say("Back")).clicked();
             title(ui, &review.name);
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            key(ui, ACCENT, "This Attempt");
-            key(ui, QUIET, &format!("Compared With {}", clock(review.known.level.total)));
+            key(ui, ACCENT, say("This Attempt"));
+            key(ui, QUIET, &fill("Compared With {}", &[&clock(review.known.level.total)]));
         });
         ui.add_space(8.0);
         let height = ui.available_height();

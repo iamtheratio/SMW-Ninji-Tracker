@@ -6,6 +6,7 @@ pub mod control;
 pub mod emulator;
 pub mod files;
 pub mod icons;
+pub mod language;
 pub mod level;
 pub mod library;
 pub mod look;

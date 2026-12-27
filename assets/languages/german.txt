@@ -1,0 +1,716 @@
+Live
+Live
+
+Attempts
+Versuche
+
+Overlay
+Overlay
+
+Compare
+Vergleich
+
+Watch
+Ansehen
+
+Settings
+Einstellungen
+
+Language
+Sprache
+
+You can change this in Settings at any time.
+Du kannst das jederzeit in den Einstellungen ändern.
+
+FFmpeg Is Missing
+FFmpeg fehlt
+
+No Game Video Yet
+Noch kein Spielvideo
+
+Start a Run to Begin
+Starte einen Run
+
+Dismiss
+Ausblenden
+
+Cancel
+Abbrechen
+
+Back
+Zurück
+
+Next
+Weiter
+
+Browse
+Durchsuchen
+
+Remove
+Entfernen
+
+Undo
+Rückgängig
+
+Ninji Tracker is already open.
+Ninji Tracker ist bereits geöffnet.
+
+Your settings could not be saved
+Deine Einstellungen konnten nicht gespeichert werden
+
+Your settings could not be read, so changes won't be saved. Open the app again. {}
+Deine Einstellungen konnten nicht gelesen werden. Änderungen werden deshalb nicht gespeichert. Öffne die App erneut. {}
+
+Your attempts can't be saved: {}
+Deine Versuche können nicht gespeichert werden: {}
+
+Your attempts could not be read: {}
+Deine Versuche konnten nicht gelesen werden: {}
+
+Your best times could not be read: {}
+Deine Bestzeiten konnten nicht gelesen werden: {}
+
+An attempt could not be saved: {}
+Ein Versuch konnte nicht gespeichert werden: {}
+
+A new session could not be saved: {}
+Eine neue Session konnte nicht gespeichert werden: {}
+
+The tracker could not start: {}
+Der Tracker konnte nicht starten: {}
+
+Set Up Ninji Tracker
+Ninji Tracker einrichten
+
+Step {} of {}
+Schritt {} von {}
+
+Finish Setup
+Einrichtung abschließen
+
+Configured
+Eingerichtet
+
+Not Configured
+Nicht eingerichtet
+
+Optional
+Optional
+
+Game Video
+Spielvideo
+
+No Video Yet
+Noch kein Video
+
+Pick your capture card or your emulator. Open the emulator first so it shows in the list.
+Wähle deine Capture Card oder deinen Emulator. Öffne den Emulator zuerst, damit er in der Liste erscheint.
+
+Choose Game Video
+Spielvideo wählen
+
+Nothing Found Yet
+Noch nichts gefunden
+
+Your FFmpeg is too old to read an emulator. Get version 8.1 or newer, then pick it here.
+Dein FFmpeg ist zu alt, um einen Emulator zu lesen. Hol dir Version 8.1 oder neuer und wähle sie hier aus.
+
+Click your game to carry on. Some emulators pause when you click another window.
+Klicke auf dein Spiel, um fortzufahren. Manche Emulatoren pausieren, wenn du ein anderes Fenster anklickst.
+
+This tracker uses FFmpeg, a free video program, to read and analyze your video.
+Dieser Tracker nutzt FFmpeg, ein kostenloses Videoprogramm, um dein Video zu lesen und auszuwerten.
+
+Download FFmpeg
+FFmpeg herunterladen
+
+1. Download the zip. It comes from gyan.dev, one of the Windows builds ffmpeg.org links to.
+1. Lade die Zip-Datei herunter. Sie kommt von gyan.dev, einer der Windows-Versionen, auf die ffmpeg.org verlinkt.
+
+2. Right-click the zip, choose Extract All, and put it somewhere you'll keep it.
+2. Klicke mit der rechten Maustaste auf die Zip-Datei, wähle „Alle extrahieren“ und speichere sie an einem festen Ort.
+
+3. Click Browse, open the bin folder inside, and pick ffmpeg.exe.
+3. Klicke auf Durchsuchen, öffne darin den Ordner bin und wähle ffmpeg.exe.
+
+Choose ffmpeg.exe
+ffmpeg.exe wählen
+
+Your browser could not be opened: {}
+Dein Browser konnte nicht geöffnet werden: {}
+
+Choose FFmpeg first.
+Wähle zuerst FFmpeg.
+
+Recordings Folder
+Aufnahmeordner
+
+Recordings
+Aufnahmen
+
+Record with OBS, Streamlabs or Meld? Pick the folder they save to, and you can watch your finished runs.
+Nimmst du mit OBS, Streamlabs oder Meld auf? Wähle den Ordner, in dem sie speichern, und du kannst deine beendeten Runs ansehen.
+
+No Folder
+Kein Ordner
+
+Short Resets
+Kurze Resets
+
+Ignore Attempts Under
+Versuche ignorieren unter
+
+Seconds
+Sekunden
+
+Getting a picture of your game.
+Ein Bild von deinem Spiel wird geholt.
+
+Getting a picture of your video.
+Ein Bild von deinem Video wird geholt.
+
+No picture yet. Check that your console is on and no other app is using this video.
+Noch kein Bild. Prüfe, ob deine Konsole an ist und keine andere App dieses Video nutzt.
+
+If the game doesn't fill the picture, drag a box around it. Close is good enough.
+Wenn das Spiel das Bild nicht ausfüllt, ziehe einen Rahmen darum. Ungefähr reicht.
+
+New Picture
+Neues Bild
+
+Not your game? Start it, then take a new picture.
+Nicht dein Spiel? Starte es und nimm dann ein neues Bild auf.
+
+Use Whole Picture
+Ganzes Bild verwenden
+
+Change Game Area
+Spielbereich ändern
+
+Set Game Area
+Spielbereich festlegen
+
+Save Game Area
+Spielbereich speichern
+
+Drag the box around the game. Close is good enough.
+Ziehe den Rahmen um das Spiel. Ungefähr reicht.
+
+Your game video could not be shown: {}. Start it and try again.
+Dein Spielvideo konnte nicht angezeigt werden: {}. Starte es und versuche es noch einmal.
+
+no picture arrived
+es kam kein Bild an
+
+That camera name is not allowed
+Dieser Kameraname ist nicht erlaubt
+
+FFmpeg did not open its pipe
+FFmpeg konnte nicht gelesen werden
+
+Compare Against
+Vergleichen mit
+
+Latest PB
+Letzte PB
+
+Select this option to race against your latest personal best run tracked using this application.
+Wähle diese Option, um gegen deine letzte persönliche Bestzeit anzutreten, die mit dieser App erfasst wurde.
+
+Recording
+Aufnahme
+
+Select this option to race against any recording file.
+Wähle diese Option, um gegen eine beliebige Aufnahme anzutreten.
+
+Another Finished Run
+Anderer beendeter Run
+
+No Recording
+Keine Aufnahme
+
+Video
+Video
+
+Image
+Bild
+
+Finish a run to compare against it. Each finish from now on is saved.
+Beende einen Run, um dich damit zu vergleichen. Ab jetzt wird jeder beendete Run gespeichert.
+
+your recording
+deine Aufnahme
+
+Your {} PB has no saved run, so you're racing {} until you beat it.
+Zu deiner PB von {} gibt es keinen gespeicherten Run. Bis du sie schlägst, vergleichst du dich hiermit: {}.
+
+Your finish didn't match this map, so the map wasn't changed. Press Start New Level on the Compare page to start over.
+Dein beendeter Run passte nicht zu dieser Karte, deshalb wurde sie nicht geändert. Klicke auf der Seite Vergleich auf „Neues Level starten“, um neu zu beginnen.
+
+That run could not be saved: {}
+Dieser Run konnte nicht gespeichert werden: {}
+
+That run could not be saved for comparing: {}
+Dieser Run konnte nicht für den Vergleich gespeichert werden: {}
+
+Finish {}
+Run in {}
+
+Section {}
+Abschnitt {}
+
+Section {}, Screen {}
+Abschnitt {}, Screen {}
+
+Regenerate Map
+Karte neu erstellen
+
+Your map will be regenerated from your next finish.
+Deine Karte wird aus deinem nächsten beendeten Run neu erstellt.
+
+Map looks wrong? Get a new one from your next finish. Your attempts and comparison stay the same.
+Karte falsch? Dein nächster beendeter Run erstellt eine neue. Versuche und Vergleich bleiben gleich.
+
+Start New Level
+Neues Level starten
+
+Clears this map. Your next finish or recording makes the new one.
+Löscht diese Karte. Dein nächster beendeter Run oder deine nächste Aufnahme erstellt die neue.
+
+Your Icon
+Dein Icon
+
+Comparison Icon
+Vergleichs-Icon
+
+Upload Image
+Bild hochladen
+
+That image could not be used: {}
+Dieses Bild konnte nicht verwendet werden: {}
+
+pick a PNG, JPG, WebP, GIF or AVIF image
+wähle ein Bild im Format PNG, JPG, WebP, GIF oder AVIF
+
+the image could not be read
+das Bild konnte nicht gelesen werden
+
+Building the map from your video. This happens once.
+Die Karte wird aus deinem Video erstellt. Das passiert nur einmal.
+
+Mushroom
+Pilz
+
+Skull Platform
+Totenkopf-Plattform
+
+Part 1 PB
+PB Teil 1
+
+Part 2 PB
+PB Teil 2
+
+SOB PB
+SOB PB
+
+Full Run PB
+PB Gesamt
+
+Death + Resets
+Tode + Resets
+
+Finishes
+Geschafft
+
+Best Finish
+Beste Zeit
+
+Time Played
+Spielzeit
+
+None
+Keine
+
+Attempts by Time
+Versuche nach Zeit
+
+Death or Reset
+Tod oder Reset
+
+Finish
+Geschafft
+
+Finished
+Geschafft
+
+{} deaths or resets and {} finishes between {} and {} seconds
+{} Tode oder Resets und {} geschafft, zwischen {} und {} Sekunden
+
+{} deaths or resets and {} finishes after {} seconds
+{} Tode oder Resets und {} geschafft, nach {} Sekunden
+
+Start New Session
+Neue Session starten
+
+New Session
+Neue Session
+
+Live numbers go back to 0. Your attempts are kept.
+Die Live-Zahlen gehen auf 0 zurück. Deine Versuche bleiben erhalten.
+
+Last Run
+Letzter Run
+
+Resume Counting
+Weiterzählen
+
+Pause Counting
+Zählen pausieren
+
+All Results
+Alle Ergebnisse
+
+All Sessions
+Alle Sessions
+
+This Session
+Diese Session
+
+Export
+Exportieren
+
+Text
+Text
+
+Add Missed
+Nachtragen
+
+Attempt {} was removed.
+Versuch {} wurde entfernt.
+
+No attempts here yet.
+Hier gibt es noch keine Versuche.
+
+Attempt
+Versuch
+
+Session
+Session
+
+Date
+Datum
+
+Result
+Ergebnis
+
+P1
+T1
+
+P2
+T2
+
+Timer
+Zeit
+
+Frames
+Frames
+
+Section
+Abschnitt
+
+Screen
+Screen
+
+Played On
+Gespielt mit
+
+Capture Card
+Capture Card
+
+Virtual Camera
+Virtuelle Kamera
+
+Unknown
+Unbekannt
+
+Unknown Date
+Datum unbekannt
+
+View
+Ansehen
+
+The path of this attempt wasn't saved.
+Der Weg dieses Versuchs wurde nicht gespeichert.
+
+Comparing
+Wird verglichen
+
+The path of this run wasn't saved on the current map.
+Der Weg dieses Runs wurde nicht auf der aktuellen Karte gespeichert.
+
+Remove Attempt {}?
+Versuch {} entfernen?
+
+It will no longer count in your numbers.
+Er zählt dann nicht mehr in deinen Zahlen.
+
+That attempt could not be changed: {}
+Dieser Versuch konnte nicht geändert werden: {}
+
+The export could not be saved: {}
+Der Export konnte nicht gespeichert werden: {}
+
+Attempt {}: {}, {}
+Versuch {}: {}, {}
+
+That attempt can't be shown on the current map.
+Dieser Versuch kann auf der aktuellen Karte nicht angezeigt werden.
+
+This Attempt
+Dieser Versuch
+
+Compared With {}
+Verglichen mit {}
+
+Slow Spots
+Langsame Stellen
+
+This attempt ended too early to compare.
+Dieser Versuch endete zu früh für einen Vergleich.
+
+None in this attempt.
+Keine in diesem Versuch.
+
+Show
+Anzeigen
+
+Stopped
+Stehen geblieben
+
+Turned Back
+Umgedreht
+
+Slower
+Langsamer
+
+Last Finish
+Zuletzt geschafft
+
+Map will be generated after first completed run.
+Die Karte wird nach dem ersten beendeten Run erstellt.
+
+Browser Source
+Browserquelle
+
+Add a Browser source, tick Local file and paste this in. Set it to {} wide and {} high.
+Füge eine Browserquelle hinzu, setze den Haken bei „Lokale Datei“ und füge das hier ein. Stelle die Breite auf {} und die Höhe auf {}.
+
+Copied
+Kopiert
+
+Copy
+Kopieren
+
+The location could not be copied: {}
+Der Pfad konnte nicht kopiert werden: {}
+
+Windows refused the copy
+Windows hat das Kopieren abgelehnt
+
+The preview can't show this font. Your streaming app will use it if it's installed.
+Die Vorschau kann diese Schriftart nicht anzeigen. Deine Streaming-App verwendet sie, wenn sie installiert ist.
+
+Level Map
+Levelkarte
+
+Pace Chart
+Tempo-Diagramm
+
+Text and Colors
+Text und Farben
+
+Use letters, numbers, spaces and hyphens in the font name.
+Verwende im Namen der Schriftart nur Buchstaben, Zahlen, Leerzeichen und Bindestriche.
+
+Use Default Look
+Standardaussehen verwenden
+
+Size
+Größe
+
+Wide Strip
+Breiter Streifen
+
+Side Panel
+Seitenleiste
+
+Width
+Breite
+
+Height
+Höhe
+
+Corner Radius
+Eckenradius
+
+Screens Shown
+Gezeigte Screens
+
+Icon Size
+Icon-Größe
+
+Font
+Schriftart
+
+Pick a Font
+Auswählen
+
+Label Case
+Schreibweise
+
+Title Case
+Normal
+
+UPPERCASE
+GROSSBUCHSTABEN
+
+lowercase
+kleinbuchstaben
+
+Label Style
+Stil der Labels
+
+Number Style
+Stil der Zahlen
+
+Label Size
+Größe der Labels
+
+Number Size
+Größe der Zahlen
+
+Bold
+Fett
+
+Italic
+Kursiv
+
+Underline
+Unterstrichen
+
+Labels
+Labels
+
+Numbers
+Zahlen
+
+Bottom Line
+Untere Linie
+
+Background
+Hintergrund
+
+Opacity (%)
+Deckkraft (%)
+
+Personal Bests
+Persönliche Bestzeiten
+
+These are read from the top left of your game. Type them here if your video hides that corner.
+Diese Zeiten werden oben links aus deinem Spiel gelesen. Gib sie hier ein, wenn dein Video diese Ecke verdeckt.
+
+Type each time in seconds, like 29.86.
+Gib jede Zeit in Sekunden ein, zum Beispiel 29.86.
+
+The Watch page uses your local recordings to play back each attempt. Select the folder where OBS, Streamlabs or Meld recordings are saved.
+Die Seite Ansehen spielt jeden Versuch aus deinen lokalen Aufnahmen ab. Wähle den Ordner, in dem die Aufnahmen von OBS, Streamlabs oder Meld gespeichert werden.
+
+You don't have any attempts to watch yet. Keep this app open and record while you play, and your attempts will show up here after your first finish. To watch a video you already have, select Recording.
+Du hast noch keine Versuche zum Ansehen. Lass diese App offen und nimm auf, während du spielst. Nach deinem ersten beendeten Run erscheinen deine Versuche hier. Wenn du ein vorhandenes Video ansehen möchtest, wähle Aufnahme.
+
+Video 1
+Video 1
+
+Video 2
+Video 2
+
+All
+Alle
+
+Deaths
+Tode
+
+Choose a Video
+Video wählen
+
+No Attempts
+Keine Versuche
+
+Attempt {}: (P1: {}, P2: {}, Total: {}) - {}
+Versuch {} (T1 {}, T2 {}, Zeit {}) - {}
+
+Pause
+Pause
+
+Play
+Abspielen
+
+- Frame
+- Frame
+
++ Frame
++ Frame
+
+Start From
+Starten bei
+
+Gap
+Abstand
+
+From Here
+Ab hier
+
+These runs are on different levels, so there is no gap to show.
+Diese Runs sind aus verschiedenen Leveln, deshalb gibt es keinen Abstand.
+
+Finding your recording
+Deine Aufnahme wird gesucht
+
+Reading your video
+Dein Video wird gelesen
+
+That recording could not be played: {}
+Diese Aufnahme konnte nicht abgespielt werden: {}
+
+The recording could not be opened: {}
+Die Aufnahme konnte nicht geöffnet werden: {}
+
+That recording could not be read.
+Diese Aufnahme konnte nicht gelesen werden.
+
+No recording of this attempt was found in your recordings folder.
+In deinem Aufnahmeordner wurde keine Aufnahme dieses Versuchs gefunden.
+
+That recording is from another level.
+Diese Aufnahme ist aus einem anderen Level.
+
+Pick an MKV or MP4 recording
+Wähle eine Aufnahme im Format MKV oder MP4
+
+That recording has a run longer than {}. Pick one with a faster run.
+Diese Aufnahme enthält einen Run, der länger als {} ist. Wähle eine mit einem schnelleren Run.
+
+Part 1 is missing from that recording. Pick one that shows the whole run.
+In dieser Aufnahme fehlt Teil 1. Wähle eine, die den ganzen Run zeigt.
+
+The longest run in that recording stops at {} with no final time. Pick one that shows the final time.
+Der längste Run in dieser Aufnahme endet bei {} ohne Endzeit. Wähle eine, die die Endzeit zeigt.
+
+The Ninji clock was not found in that recording. Pick one that shows the whole game.
+Die Ninji-Uhr wurde in dieser Aufnahme nicht gefunden. Wähle eine, die das ganze Spiel zeigt.
+
+Show Location
+Pfad anzeigen
+
+Hide Location
+Pfad verbergen

@@ -7,6 +7,7 @@ use ninji_tracker::timer::clock;
 use crate::overlay::GOLD;
 use crate::store::Attempt;
 use crate::theme::{ACCENT, CONTROL_LIT, INK, QUIET, SUNKEN, display, duration, main_button, section, title};
+use crate::words::{fill, say};
 use crate::{Page, Window};
 
 const SECONDS: usize = 40;
@@ -31,8 +32,12 @@ fn columns<'a>(attempts: impl Iterator<Item = &'a Attempt>) -> Vec<Column> {
     columns
 }
 
-fn span(second: usize) -> String {
-    if second == SECONDS - 1 { format!("after {second} seconds") } else { format!("between {second} and {} seconds", second + 1) }
+fn summary(second: usize, Column { failed, finished }: &Column) -> String {
+    if second == SECONDS - 1 {
+        fill("{} deaths or resets and {} finishes after {} seconds", &[failed, finished, &second])
+    } else {
+        fill("{} deaths or resets and {} finishes between {} and {} seconds", &[failed, finished, &second, &(second + 1)])
+    }
 }
 
 fn brick_chart(ui: &mut Ui, columns: &[Column]) {
@@ -61,8 +66,7 @@ fn brick_chart(ui: &mut Ui, columns: &[Column]) {
     painter.line_segment([pos2(left, ground), pos2(rect.right() - 24.0, ground)], (1.0, CONTROL_LIT));
     if let Some(pointer) = response.hover_pos().filter(|pointer| pointer.x >= left) {
         let second = (((pointer.x - left) / step) as usize).min(SECONDS - 1);
-        let Column { failed, finished } = columns[second];
-        response.on_hover_text(format!("{failed} deaths or resets and {finished} finishes {}", span(second)));
+        response.on_hover_text(summary(second, &columns[second]));
     }
 }
 
@@ -84,7 +88,7 @@ fn stat(ui: &mut Ui, label: &str, value: &str, color: Color32) {
 impl Window {
     pub fn live(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            title(ui, "Live");
+            title(ui, say("Live"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.session_buttons(ui));
         });
         let counts = self.counts;
@@ -93,45 +97,45 @@ impl Window {
         egui::Grid::new("stats").spacing([36.0, 16.0]).show(ui, |ui| {
             for (index, label) in BESTS.into_iter().enumerate() {
                 let time = bests[index].map_or_else(|| "--".to_owned(), clock);
-                stat(ui, label, &time, if golden[index] { GOLD } else { INK });
+                stat(ui, say(label), &time, if golden[index] { GOLD } else { INK });
             }
             ui.end_row();
-            stat(ui, "Attempts", &counts.attempts.to_string(), INK);
-            stat(ui, "Death + Resets", &counts.failed.to_string(), INK);
-            stat(ui, "Finishes", &counts.finished.to_string(), INK);
-            stat(ui, "Best Finish", &counts.best.map_or_else(|| "None".to_owned(), clock), INK);
-            stat(ui, "Time Played", &duration(counts.played_seconds), INK);
+            stat(ui, say("Attempts"), &counts.attempts.to_string(), INK);
+            stat(ui, say("Death + Resets"), &counts.failed.to_string(), INK);
+            stat(ui, say("Finishes"), &counts.finished.to_string(), INK);
+            stat(ui, say("Best Finish"), &counts.best.map_or_else(|| say("None").to_owned(), clock), INK);
+            stat(ui, say("Time Played"), &duration(counts.played_seconds), INK);
         });
 
-        section(ui, "Attempts by Time");
+        section(ui, say("Attempts by Time"));
         let session = self.session();
         brick_chart(ui, &columns(self.attempts.iter().filter(|attempt| Some(attempt.session) == session)));
         ui.horizontal(|ui| {
-            key(ui, FAILED, "Death or Reset");
-            key(ui, ACCENT, "Finish");
+            key(ui, FAILED, say("Death or Reset"));
+            key(ui, ACCENT, say("Finish"));
         });
     }
 
     fn session_buttons(&mut self, ui: &mut Ui) {
         let Some(report) = self.report else { return };
         if self.confirming {
-            if ui.button("Cancel").clicked() {
+            if ui.button(say("Cancel")).clicked() {
                 self.confirming = false;
             }
-            if main_button(ui, "Start New Session") {
+            if main_button(ui, say("Start New Session")) {
                 self.start_session(ui.ctx());
                 self.confirming = false;
             }
-            ui.label("Live numbers go back to 0. Your attempts are kept.");
+            ui.label(say("Live numbers go back to 0. Your attempts are kept."));
             return;
         }
-        self.confirming = ui.button("New Session").clicked();
+        self.confirming = ui.button(say("New Session")).clicked();
         let latest = self.attempts.iter().rev().map(|attempt| attempt.id).find(|attempt| self.viewable.contains(attempt));
-        if let Some(latest) = latest.filter(|_| self.level.is_some() && ui.button("Last Run").clicked()) {
+        if let Some(latest) = latest.filter(|_| self.level.is_some() && ui.button(say("Last Run")).clicked()) {
             self.page = Page::Attempts;
             self.open_review(latest);
         }
-        if ui.button(if report.paused { "Resume Counting" } else { "Pause Counting" }).clicked() {
+        if ui.button(if report.paused { say("Resume Counting") } else { say("Pause Counting") }).clicked() {
             self.send(if report.paused { Command::Resume } else { Command::Pause });
         }
     }

@@ -8,6 +8,7 @@ use ninji_tracker::timer::clock;
 
 use crate::compare::KnownLevel;
 use crate::theme::{INK, QUIET, SIDEBAR, SURFACE, WHOLE, preview};
+use crate::words::{fill, say};
 
 const AHEAD: Color32 = Color32::from_rgb(74, 222, 128);
 pub const BEHIND: Color32 = Color32::from_rgb(255, 92, 108);
@@ -52,10 +53,10 @@ pub fn rival(level: &Level, time: u32) -> Option<(usize, (i32, i32))> {
 impl Run<'_> {
     fn bands(&self) -> Vec<(SlowSpot, Color32, String)> {
         let known = |spot: &SlowSpot| spot.section < self.known.level.sections.len();
-        let text = |spot: &SlowSpot| format!("+{} {}", clock(spot.loss.unsigned_abs()), spot.why.text());
+        let text = |spot: &SlowSpot| format!("+{} {}", clock(spot.loss.unsigned_abs()), say(spot.why.text()));
         let current = self.slow.into_iter().flatten().filter(known);
         let last = self.worst.filter(known).filter(|worst| !current.clone().any(|spot| spot.is_near(worst)));
-        let last = last.map(|spot| (spot, QUIET, format!("Last Finish {}", text(&spot))));
+        let last = last.map(|spot| (spot, QUIET, format!("{} {}", say("Last Finish"), text(&spot))));
         last.into_iter().chain(current.map(|spot| (spot, BEHIND, text(&spot)))).collect()
     }
 
@@ -162,7 +163,7 @@ fn draw_chart(painter: &Painter, area: Rect, look: &Look, run: &Run, zoom: f32) 
 
 fn draw_caption(painter: &Painter, area: Rect, size: f32, spot: Spot, tone: Color32) {
     let font = preview(size);
-    let place = format!("Section {}, Screen {}", spot.section + 1, spot.screen());
+    let place = fill("Section {}, Screen {}", &[&(spot.section + 1), &spot.screen()]);
     painter.text(area.left_center(), Align2::LEFT_CENTER, place, font.clone(), INK);
     if let Some(gap) = spot.gap {
         let sign = match gap.signum() {
@@ -196,7 +197,7 @@ pub fn draw_waiting(painter: &Painter, area: Rect, look: &Look, scale: f32) {
     }
     painter.rect_filled(map, 0.0, SIDEBAR);
     let room = map.width() - 2.0 * look.margin() * scale;
-    let mut job = LayoutJob::simple(NO_MAP.to_owned(), preview(look.label_size as f32 * scale), INK, room);
+    let mut job = LayoutJob::simple(say(NO_MAP).to_owned(), preview(look.label_size as f32 * scale), INK, room);
     job.halign = Align::Center;
     let lines = painter.layout_job(job);
     painter.galley(pos2(map.center().x, map.center().y - lines.size().y / 2.0), lines, INK);
