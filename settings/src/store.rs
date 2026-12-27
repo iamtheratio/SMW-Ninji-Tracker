@@ -30,10 +30,11 @@ const BESTS: &str = "
     FROM attempts WHERE removed = 0";
 const ATTEMPTS: &str = "
     SELECT id, session, coalesce(strftime('%Y-%m-%d %H:%M:%S', ended_at - minutes_behind_utc * 60, 'unixepoch'), day), finished, time,
-        section, screen, source, ended_at, minutes_behind_utc
+        section, screen, source, ended_at, minutes_behind_utc, part_one
     FROM attempts WHERE removed = 0 ORDER BY id";
 
-pub const COLUMNS: [&str; 9] = ["Attempt", "Session", "Date", "Result", "Timer", "Frames", "Section", "Screen", "Played On"];
+pub const COLUMNS: [&str; 11] =
+    ["Attempt", "Session", "Date", "Result", "P1", "P2", "Timer", "Frames", "Section", "Screen", "Played On"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempt {
@@ -42,9 +43,17 @@ pub struct Attempt {
     pub date: Option<String>,
     pub outcome: Outcome,
     pub time: Option<u32>,
+    pub part_one: Option<u32>,
     pub reached: Option<Reached>,
     pub source: Option<String>,
     pub ended: Option<Moment>,
+}
+
+impl Attempt {
+    pub fn part_two(&self) -> Option<u32> {
+        let time = self.time.filter(|_| self.outcome == Outcome::Finished)?;
+        time.checked_sub(self.part_one?)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +62,8 @@ pub enum Format {
     Csv,
     Json,
 }
+
+pub const MISSED: &str = "--";
 
 pub const fn result(outcome: Outcome) -> &'static str {
     match outcome {
@@ -72,7 +83,8 @@ fn read(row: &Row) -> Result<Attempt> {
     let (id, session, date, time, source) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(4)?, row.get(7)?);
     let (ended_at, minutes_behind_utc): (Option<i64>, i32) = (row.get(8)?, row.get(9)?);
     let ended = ended_at.map(|unix| Moment { unix, minutes_behind_utc });
-    Ok(Attempt { id, session, date, outcome, time, reached, source, ended })
+    let part_one = row.get(10)?;
+    Ok(Attempt { id, session, date, outcome, time, part_one, reached, source, ended })
 }
 
 pub struct Store {
@@ -179,13 +191,16 @@ fn quoted(text: &str) -> String {
     if text.contains([',', '"']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text.to_owned() }
 }
 
-fn row(attempt: &Attempt, empty: &str) -> [String; 9] {
+fn row(attempt: &Attempt, empty: &str, missed: &str) -> [String; 11] {
     let or_empty = |value: Option<String>| value.unwrap_or_else(|| empty.to_owned());
+    let part = |time: Option<u32>| time.map_or_else(|| missed.to_owned(), clock);
     [
         attempt.id.to_string(),
         attempt.session.to_string(),
         or_empty(attempt.date.clone()),
         result(attempt.outcome).to_owned(),
+        part(attempt.part_one),
+        part(attempt.part_two()),
         or_empty(attempt.time.map(clock)),
         or_empty(frames(attempt.time).map(|frames| frames.to_string())),
         or_empty(attempt.reached.map(|reached| reached.section.to_string())),
@@ -200,17 +215,19 @@ pub fn export(attempts: &[&Attempt], format: Format) -> String {
         Format::Csv => {
             text += &(COLUMNS.join(",") + "\r\n");
             for attempt in attempts {
-                text += &(row(attempt, "").map(|cell| quoted(&cell)).join(",") + "\r\n");
+                text += &(row(attempt, "", "").map(|cell| quoted(&cell)).join(",") + "\r\n");
             }
         }
         Format::Text => {
-            let line = |cells: [&str; 9]| {
-                let [attempt, session, date, result, timer, frames, section, screen, source] = cells;
-                format!("{attempt:<9}{session:<9}{date:<21}{result:<16}{timer:<9}{frames:<9}{section:<9}{screen:<9}{source}\r\n")
+            let line = |cells: [&str; 11]| {
+                let [attempt, session, date, result, part_one, part_two, timer, frames, section, screen, source] = cells;
+                format!(
+                    "{attempt:<9}{session:<9}{date:<21}{result:<16}{part_one:<9}{part_two:<9}{timer:<9}{frames:<9}{section:<9}{screen:<9}{source}\r\n"
+                )
             };
             text += &line(COLUMNS);
             for attempt in attempts {
-                text += &line(row(attempt, "Unknown").each_ref().map(String::as_str));
+                text += &line(row(attempt, "Unknown", MISSED).each_ref().map(String::as_str));
             }
         }
         Format::Json => {
@@ -222,12 +239,12 @@ pub fn export(attempts: &[&Attempt], format: Format) -> String {
 }
 
 fn object(attempt: &Attempt) -> String {
-    let [id, session, date, result, timer, frames, section, screen, _] = row(attempt, "null");
+    let [id, session, date, result, part_one, part_two, timer, frames, section, screen, _] = row(attempt, "null", "null");
     let date = if attempt.date.is_some() { format!("\"{date}\"") } else { date };
     let written = |source: &String| format!("\"{}\"", source.replace('\\', "\\\\").replace('"', "\\\""));
     let source = attempt.source.as_ref().map_or_else(|| "null".to_owned(), written);
     format!(
-        "  {{\"attempt\": {id}, \"session\": {session}, \"date\": {date}, \"result\": \"{result}\", \"timer\": {timer}, \"frames\": {frames}, \
+        "  {{\"attempt\": {id}, \"session\": {session}, \"date\": {date}, \"result\": \"{result}\", \"p1\": {part_one}, \"p2\": {part_two}, \"timer\": {timer}, \"frames\": {frames}, \
          \"section\": {section}, \"screen\": {screen}, \"playedOn\": {source}}}"
     )
 }
@@ -315,22 +332,26 @@ mod tests {
             date: None,
             outcome: Outcome::Finished,
             time: Some(2986),
+            part_one: Some(1382),
             reached,
             source: Some("Nt, \"Super\"".to_owned()),
             ended: None,
         };
         assert_eq!(
             export(&[&attempt], Format::Csv),
-            "Attempt,Session,Date,Result,Timer,Frames,Section,Screen,Played On\r\n7,2,,Finish,29.86,1493,2,9,\"Nt, \"\"Super\"\"\"\r\n"
+            "Attempt,Session,Date,Result,P1,P2,Timer,Frames,Section,Screen,Played On\r\n7,2,,Finish,13.82,16.04,29.86,1493,2,9,\"Nt, \"\"Super\"\"\"\r\n"
         );
         assert!(
             export(&[&attempt], Format::Text)
-                .contains("Unknown              Finish          29.86    1493     2        9        Nt")
+                .contains("Unknown              Finish          13.82    16.04    29.86    1493     2        9        Nt")
         );
         let json = export(&[&attempt], Format::Json);
         assert!(json.contains(
-            "\"date\": null, \"result\": \"Finish\", \"timer\": 29.86, \"frames\": 1493, \"section\": 2, \"screen\": 9, \"playedOn\": \"Nt, \\\"Super\\\"\"}"
+            "\"date\": null, \"result\": \"Finish\", \"p1\": 13.82, \"p2\": 16.04, \"timer\": 29.86, \"frames\": 1493, \"section\": 2, \"screen\": 9, \"playedOn\": \"Nt, \\\"Super\\\"\"}"
         ));
+        let died = Attempt { outcome: Outcome::Failed, ..attempt.clone() };
+        assert_eq!((died.part_one, died.part_two()), (Some(1382), None));
+        assert!(export(&[&died], Format::Text).contains("13.82    --       29.86    1493"));
         assert_eq!(export(&[], Format::Json), "[\n\n]\n");
     }
 }

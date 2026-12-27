@@ -14,9 +14,12 @@ use crate::theme::{
 };
 
 const ROW: f32 = 36.0;
-const WIDTHS: [f32; 9] = [62.0, 60.0, 150.0, 110.0, 54.0, 54.0, 60.0, 56.0, 96.0];
-const FIRST_TO_HIDE: [usize; 4] = [5, 1, 8, 2];
+const WIDTHS: [f32; 11] = [58.0, 52.0, 122.0, 103.0, 39.0, 39.0, 50.0, 50.0, 52.0, 47.0, 92.0];
+const FIRST_TO_HIDE: [usize; 4] = [7, 1, 10, 2];
 const EDGE: f32 = 12.0;
+const LEAST_GAP: f32 = 18.0;
+const MOST_GAP: f32 = 40.0;
+const TO_THE_MINUTE: usize = 16;
 const ACTIONS: f32 = 136.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -25,16 +28,17 @@ pub struct Filter {
     this_session: bool,
 }
 
-fn hidden(room: f32) -> &'static [usize] {
-    let needed = |count: &usize| {
-        let saved: f32 = FIRST_TO_HIDE[..*count].iter().map(|&column| WIDTHS[column]).sum();
-        EDGE + WIDTHS.iter().sum::<f32>() + ACTIONS - saved
+fn arrange(room: f32) -> (&'static [usize], f32) {
+    let gap = |count: usize| {
+        let saved: f32 = FIRST_TO_HIDE[..count].iter().map(|&column| WIDTHS[column]).sum();
+        let spare = room - EDGE - ACTIONS - (WIDTHS.iter().sum::<f32>() - saved);
+        spare / (WIDTHS.len() - count) as f32
     };
-    let count = (0..FIRST_TO_HIDE.len()).find(|count| needed(count) <= room).unwrap_or(FIRST_TO_HIDE.len());
-    &FIRST_TO_HIDE[..count]
+    let count = (0..FIRST_TO_HIDE.len()).find(|&count| gap(count) >= LEAST_GAP).unwrap_or(FIRST_TO_HIDE.len());
+    (&FIRST_TO_HIDE[..count], gap(count).clamp(0.0, MOST_GAP))
 }
 
-fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 9], action: impl FnOnce(&mut Ui)) {
+fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 11], action: impl FnOnce(&mut Ui)) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), egui::Sense::hover());
     if shaded {
         ui.painter().rect_filled(rect, 4.0, ui.visuals().faint_bg_color);
@@ -42,7 +46,7 @@ fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 9], action: impl FnOnce(&m
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
     inside.spacing_mut().item_spacing.x = 0.0;
     inside.add_space(EDGE);
-    let hidden = hidden(rect.width());
+    let (hidden, gap) = arrange(rect.width());
     for (column, (text, width)) in texts.into_iter().zip(WIDTHS).enumerate() {
         if hidden.contains(&column) {
             continue;
@@ -51,6 +55,7 @@ fn cells(ui: &mut Ui, shaded: bool, texts: [RichText; 9], action: impl FnOnce(&m
             ui.set_min_width(width);
             ui.add(egui::Label::new(text).truncate());
         });
+        inside.add_space(gap);
     }
     inside.with_layout(Layout::right_to_left(Align::Center), action);
 }
@@ -135,13 +140,16 @@ impl Window {
             for index in rows {
                 let attempt = shown[shown.len() - 1 - index];
                 let unknown = || "Unknown".to_owned();
+                let missed = || store::MISSED.to_owned();
                 let quiet = |text: String| RichText::new(text).color(QUIET);
-                let color = if attempt.outcome == Outcome::Finished { ACCENT } else { INK };
+                let color = if attempt.outcome == Outcome::Finished { ACCENT } else { QUIET };
                 let texts = [
                     quiet(attempt.id.to_string()),
                     quiet(attempt.session.to_string()),
-                    quiet(attempt.date.clone().unwrap_or_else(unknown)),
+                    quiet(attempt.date.as_ref().map_or_else(unknown, |date| date.chars().take(TO_THE_MINUTE).collect())),
                     RichText::new(store::result(attempt.outcome)).color(color),
+                    quiet(attempt.part_one.map_or_else(missed, clock)),
+                    quiet(attempt.part_two().map_or_else(missed, clock)),
                     RichText::new(attempt.time.map_or_else(unknown, clock)).color(INK),
                     quiet(store::frames(attempt.time).map_or_else(unknown, |frames| frames.to_string())),
                     quiet(attempt.reached.map_or_else(|| "-".to_owned(), |reached| reached.section.to_string())),
@@ -242,11 +250,12 @@ mod tests {
 
     #[test]
     fn columns_make_room_for_the_buttons() {
-        assert!(hidden(938.0).is_empty());
-        assert_eq!(hidden(849.0), [5]);
-        for room in 490..1000 {
-            let kept = WIDTHS.iter().enumerate().filter(|(column, _)| !hidden(room as f32).contains(column));
-            assert!(EDGE + kept.map(|(_, width)| width).sum::<f32>() + ACTIONS <= room as f32);
+        assert!(arrange(1100.0).0.is_empty());
+        for room in 670..1400 {
+            let (hidden, gap) = arrange(room as f32);
+            let kept = WIDTHS.iter().enumerate().filter(|(column, _)| !hidden.contains(column));
+            assert!(gap >= LEAST_GAP);
+            assert!(EDGE + kept.map(|(_, width)| width + gap).sum::<f32>() + ACTIONS <= room as f32 + 0.1);
         }
     }
 }
