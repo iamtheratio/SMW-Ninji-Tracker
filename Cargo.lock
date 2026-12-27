@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "ninji-settings"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "eframe",
  "rfd",
@@ -2317,7 +2317,7 @@ dependencies = [
 
 [[package]]
 name = "smw-ninji-tracker"
-version = "0.4.2"
+version = "0.4.3"
 
 [[package]]
 name = "stable_deref_trait"
