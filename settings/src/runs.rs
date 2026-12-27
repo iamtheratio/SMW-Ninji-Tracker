@@ -12,6 +12,9 @@ use crate::compare::KnownLevel;
 use crate::store::Attempt;
 use crate::theme::{note, section};
 
+const KEPT_MAP: &str =
+    "Your finish didn't match this map, so the map wasn't changed. Press Start New Level on the Compare page to start over.";
+
 fn fastest(runs: &[(i64, u32)]) -> Option<i64> {
     runs.iter().min_by_key(|&&(attempt, time)| (time, -attempt)).map(|&(attempt, _)| attempt)
 }
@@ -83,11 +86,22 @@ impl Window {
         self.compared = None;
         let Some(run) = self.level.as_ref().map(|known| known.recorded.run()) else { return };
         let look = &mut self.config.look;
-        look.height = look.height.max(look.best_height(true));
+        look.height = look.height.max(look.best_height());
         let made_from = |attempt: &&Attempt| attempt.outcome == Outcome::Finished && attempt.time == Some(run.total);
         match self.attempts.iter().rev().find(made_from).map(|attempt| attempt.id) {
             Some(attempt) => self.save_run(attempt, &run),
             None => self.find_runs(),
+        }
+    }
+
+    pub fn use_regenerated_map(&mut self, is_same_level: bool, context: &egui::Context) {
+        self.config.regenerate_map = false;
+        if is_same_level {
+            self.level = KnownLevel::load(&self.folder, context);
+            self.compared = None;
+            self.find_runs();
+        } else {
+            self.problem = Some(KEPT_MAP.to_owned());
         }
     }
 

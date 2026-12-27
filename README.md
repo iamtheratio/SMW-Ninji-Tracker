@@ -1,89 +1,147 @@
 # SMW Ninji Tracker
 
-Play your Super Mario World Ninji runs. The tracker counts them for you.
+A free Windows app that tracks your Super Mario World Ninji runs and shows them on your stream.
 
 ![The overlay on a wide stream layout](docs/overlay.png)
 
-You get:
+- **Stream overlay:** your PBs, attempts, deaths and resets, finishes and time played.
+- **Live race:** you and another run on a map of the level.
+- **Attempt list:** the time and screen where each attempt ended.
+- **Side-by-side playback:** two runs together, so you can see where you lose time.
 
-- **A stream overlay** with your attempts, deaths and resets, finishes, time played and PBs.
-- **A live race** against your PB or anyone else's run, with both of you on a map of the level.
-- **A list of your attempts**, with the time and the screen where each one ended.
-- **Side-by-side playback** of any two runs, so you can see where you lose time.
-
-It works on Windows with a console and capture card, or with an emulator.
+It works with a console and capture card, or with an emulator.
 
 ## Get started
 
 ### [Download Ninji Tracker](https://github.com/iamtheratio/SMW-Ninji-Tracker/releases/latest)
 
-1. On the download page, click the `.exe` file under Assets. Put it in its own folder and open it.
-2. The app needs FFmpeg, a free video program. If you don't have it, press **Download FFmpeg**, unzip it, then pick `ffmpeg.exe`.
-3. Under **Game Video**, pick your capture card or emulator. Open your emulator first so it shows up.
-4. Start a run. Your first attempt shows on the **Live** page when it ends.
+1. Click the `.exe` file under Assets. Put it in its own folder and open it.
+2. If the app asks for FFmpeg, press **Download FFmpeg** and unzip it. Then press **Browse** and pick `ffmpeg.exe`. FFmpeg is the free program that reads your video.
+3. Under **Game Video**, pick your capture card or emulator. If the game doesn't fill the picture, drag a box around it.
+4. Under **Compare Against**, pick **Latest PB** or a **Recording** of a full run.
+5. If you record your runs, pick your **Recordings Folder**. Press **Finish Setup** and play.
 
-## Add the overlay to your stream
+Using an emulator? Open it before step 3 so it shows in the list.
 
-1. Open the **Overlay** page and press **Copy**.
+![Setup: pick your game video and drag a box around the game](docs/screenshots/setup-video.png)
+
+| Compare Against | Recordings Folder |
+| --- | --- |
+| ![Setup: Latest PB or Recording](docs/screenshots/setup-compare.png) | ![Setup: the folder your recordings save to](docs/screenshots/setup-recordings.png) |
+
+## Live
+
+See your numbers while you play. The chart counts your attempts by the second they ended.
+
+![The Live page with PBs, counts and the Attempts by Time chart](docs/screenshots/live.png)
+
+- **Pause Counting:** practice without adding attempts.
+- **Last Run:** see your latest attempt on the map.
+- **New Session:** set your attempt numbers back to 0. Your attempt list stays.
+
+## Attempts
+
+See when each attempt ended, and on which screen.
+
+![The Attempts page with a list of attempts](docs/screenshots/attempts.png)
+
+- **Arrows:** race against that finish.
+- **Eye:** see that attempt on the map. If the eye is gray, the tracker has no path saved for it.
+- **Trash can:** remove an attempt.
+- **Add Missed:** add an attempt the tracker missed.
+- **Export:** save your list as text, CSV or JSON.
+
+### See one attempt on the map
+
+Press the eye next to an attempt. Your path is green, and the run you're comparing against is gray. Red marks your slowest spots. Press **Show** to jump to one.
+
+![One attempt drawn on the level, with its slow spots marked in red](docs/screenshots/review.png)
+
+## Overlay
+
+Add it to OBS:
+
+1. On the **Overlay** page, press **Copy**.
 2. In OBS, add a Browser source and tick **Local file**.
-3. Paste what you copied, then type in the width and height the app shows you.
+3. Paste what you copied. Then enter the width and height shown on the **Overlay** page.
 
-**Wide Strip** goes across your stream. **Side Panel** fits a narrow space. You can change the colors, font, size and icons, and pick what shows.
+![The Overlay page with a preview and what to show](docs/screenshots/overlay.png)
 
-## Race a run
+Pick a size. **Wide Strip** goes across your stream:
 
-On the **Compare** page, pick who you're racing:
+![The Overlay page with the size and level map options](docs/screenshots/overlay-options.png)
 
-- **Recording**: a video of any full run, yours or someone else's.
-- **Latest PB**: your best run.
-- **Another Finished Run**: any finish the tracker saved.
+**Side Panel** fits a narrow space:
 
-Your overlay shows both icons on the level and how far ahead or behind you are. Green means you're ahead.
+![The Side Panel layout with the text and color options](docs/screenshots/overlay-side.png)
 
-Red bands mark where this run is losing time, how much, and why: Stopped, Turned Back or Slower. New lost time is gray for one screen first, so a slow setup that pays off is not marked red. The bands clear when you reset. The gray band marks the worst spot of your last finish.
+### What the colors mean
 
-## Look back at an attempt
+- **Green line or number:** you're ahead.
+- **Red line or number:** you're behind.
+- **Gray line or number:** you lost time less than a screen ago. It turns red if you don't make it back.
+- **Red band:** you lost time in that spot. The label says how much, and whether you stopped, turned back or went slower.
+- **Gray band:** the slowest spot in your last finish.
 
-Press the eye icon next to any attempt on the **Attempts** page, or **Last Run** on the **Live** page. You see the whole level with your path, the pace chart and your slowest spots, and you can scroll through it while you keep playing.
+## Compare
 
-Playing a new level? Press **Start New Level** on the same page. The tracker draws the new map from your next finish.
+Pick the run you want to race against:
 
-## Watch two runs side by side
+- **Recording:** a video of a full run, yours or someone else's.
+- **Latest PB:** your best finish.
+- **Another Finished Run:** a finish the tracker saved.
 
-1. Open the **Watch** page.
-2. Pick a video file or one of your attempts for each side.
-3. Press **Play**.
+![The Compare page with the level map and icons](docs/screenshots/compare.png)
 
-Both runs start together. Slow them down, speed them up, or use **Start From** to line them up at a section or screen.
+You can also pick an icon for each run or upload your own.
 
-To watch your own attempts, record with OBS, Streamlabs or Meld while you play. Then go to **Settings** and pick your recordings folder once. The app finds the right video for each attempt.
+Playing a new level? Press **Start New Level**. Your next finish makes the new map.
+
+## Watch
+
+1. Pick an attempt or a video file for each side.
+2. Press **Play**.
+
+![Two attempts side by side on the Watch page](docs/screenshots/watch.png)
+
+Change the speed, or use **Start From** to start both runs at the same screen.
+
+To watch your attempts, record with OBS, Streamlabs or Meld while the tracker is open. The app finds each attempt in your recordings.
+
+## Settings
+
+Change your FFmpeg, game video or recordings folder. You can also choose which short resets to ignore.
+
+![The Settings page](docs/screenshots/preferences.png)
 
 ## Common questions
 
 **Windows says it protected my PC. What do I do?**
-Windows shows this for apps it doesn't recognize, and this one isn't signed. If you downloaded it from this page, click **More info**, then **Run anyway**. You can also [build it yourself](docs/building.md).
+Click **More info**, then **Run anyway**. Windows warns you because the app isn't signed. Do this only if you downloaded it from this page. You can also [build it yourself](docs/building.md).
 
 **Do my quick resets count?**
-Resets under 2 seconds don't count. You can change that in Settings.
+Not if they're under 2 seconds. You can change that in **Settings**.
 
 **It counted something wrong. Can I fix it?**
 Yes. On the **Attempts** page, press the trash can to remove an attempt, or **Add Missed** to add one.
 
-**Can I practice without it counting?**
-Press **Pause Counting** on the Live page.
+**The map looks wrong. Can I fix it?**
+Yes. On the **Compare** page, press **Regenerate Map**, then finish a run. You keep your attempts and the run you're racing.
 
 **It stopped counting. Why?**
-The tracker reads the Ninji clock on your screen, so check that your webcam or an alert isn't covering it. If you use an emulator, don't minimize it. Snes9x can also pause when you click another window. Turn off "Pause When Inactive" in its settings.
+Check that your webcam or an alert isn't covering the Ninji clock. The tracker reads that clock.
 
-**My capture card or emulator isn't in the list.**
+Using an emulator? Don't minimize it. In Snes9x, turn off "Pause When Inactive" so it keeps running when you click another window.
+
+**My capture card or emulator isn't in the list. What do I do?**
 Start the virtual camera in OBS and pick that.
 
 **Does my video or data go anywhere?**
-No. Everything stays on your PC. To back it up, copy the `overlay` folder next to the app.
+No. It stays on your PC. To back it up, copy the `overlay` folder next to the app.
 
-## Good to know
+## Known limits
 
-- I've tested it on Season 8 Level 1 with a capture card and Snes9x, and another runner has used it with RetroArch. Other levels and emulators may have problems.
+- I've tested it on Season 8 Level 1 with a capture card and Snes9x. Another runner has used it with RetroArch. Other levels and emulators may have problems.
 - It can't tell a death from a reset, so it counts them together.
 
 Something not working? [Open an issue](https://github.com/iamtheratio/SMW-Ninji-Tracker/issues) and add a short clip if you can.

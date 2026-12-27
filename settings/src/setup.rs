@@ -1,16 +1,20 @@
 use std::path::Path;
 
-use eframe::egui::{self, Ui};
-use ninji_tracker::config::LONGEST_IGNORED;
+use eframe::egui::{self, Frame, Ui};
+use ninji_tracker::config::{Against, LONGEST_IGNORED};
 use ninji_tracker::control::Status;
 use ninji_tracker::emulator::{self, label};
 use ninji_tracker::recording::background;
 
-use crate::Window;
-use crate::theme::{BUTTON, location, main_button, note, row, row_button, section, step, title};
+use crate::area::Picker;
+use crate::theme::{
+    BUTTON, SURFACE, location, main_button, main_button_when, note, row, row_button, section, step, title, title_with,
+};
 use crate::watch::choose_recordings;
+use crate::{Page, Window, scrolling};
 
 const NO_VIDEO: &str = "No Video Yet";
+const PICK_VIDEO: &str = "Pick your capture card or your emulator. Open the emulator first so it shows in the list.";
 const FFMPEG_DOWNLOAD: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
 const FFMPEG_STEPS: [&str; 3] = [
     "1. Download the zip. It comes from gyan.dev, one of the Windows builds ffmpeg.org links to.",
@@ -18,25 +22,98 @@ const FFMPEG_STEPS: [&str; 3] = [
     "3. Click Browse, open the bin folder inside, and pick ffmpeg.exe.",
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Ffmpeg,
+    GameVideo,
+    Comparison,
+    Recordings,
+}
+
+impl Step {
+    pub fn needed(has_ffmpeg: bool) -> Vec<Self> {
+        let all = [Self::Ffmpeg, Self::GameVideo, Self::Comparison, Self::Recordings];
+        all.into_iter().filter(|&step| step != Self::Ffmpeg || !has_ffmpeg).collect()
+    }
+}
+
 impl Window {
     pub fn setup(&mut self, ui: &mut Ui) {
-        title(ui, "Set Up Ninji Tracker");
-        self.sources(ui, ["1. FFmpeg", "2. Game Video"]);
-        step(ui, "3. Comparison Run", if self.config.personal_best.is_some() { "Configured" } else { "Optional" });
-        note(ui, "Pick a recording of your personal best or the world record, or skip this and finish a run.");
-        self.choose_recording(ui);
-        step(ui, "4. Overlay", "");
-        self.browser_source(ui);
-        ui.add_space(28.0);
-        if main_button(ui, "Finish Setup") {
-            self.config.set_up = true;
+        let frame = Frame::new().fill(SURFACE).inner_margin(26);
+        egui::Panel::bottom("setup buttons").show_separator_line(false).frame(frame).show(ui, |ui| self.setup_buttons(ui));
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            self.show_problem(ui);
+            scrolling(ui, |ui| {
+                title_with(ui, "Set Up Ninji Tracker", &format!("Step {} of {}", self.step + 1, self.steps.len()));
+                match self.steps[self.step] {
+                    Step::Ffmpeg => self.ffmpeg_source(ui),
+                    Step::GameVideo => self.setup_video(ui),
+                    Step::Comparison => {
+                        step(ui, "Compare Against", "");
+                        self.choose_first_comparison(ui);
+                    }
+                    Step::Recordings => self.recordings_source(ui, "Recordings Folder"),
+                }
+            });
+        });
+    }
+
+    fn setup_video(&mut self, ui: &mut Ui) {
+        step(ui, "Game Video", if self.sees_game() { "Configured" } else { "" });
+        note(ui, PICK_VIDEO);
+        self.choose_camera(ui);
+        if self.needs_newer_ffmpeg && emulator::program(&self.config.camera).is_some() {
+            self.get_ffmpeg(ui);
+            self.choose_ffmpeg(ui);
         }
-        ui.add_space(20.0);
+        self.show_game(ui);
+    }
+
+    fn choose_first_comparison(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        ui.radio_value(&mut self.config.against, Against::LatestBest, "Latest PB");
+        note(ui, "Select this option to race against your latest personal best run tracked using this application.");
+        ui.add_space(10.0);
+        ui.radio_value(&mut self.config.against, Against::Recording, "Recording");
+        note(ui, "Select this option to race against any recording file.");
+        if self.config.against == Against::Recording {
+            self.choose_recording(ui);
+        }
+        self.map_progress(ui);
+    }
+
+    fn sees_game(&self) -> bool {
+        self.picker.as_ref().is_some_and(Picker::has_picture)
+    }
+
+    fn setup_buttons(&mut self, ui: &mut Ui) {
+        let is_last = self.step + 1 == self.steps.len();
+        let ready = match self.steps[self.step] {
+            Step::Ffmpeg => self.ffmpeg.is_some(),
+            Step::GameVideo => self.sees_game(),
+            Step::Comparison => self.config.against != Against::Recording || self.config.personal_best.is_some(),
+            Step::Recordings => true,
+        };
+        ui.horizontal(|ui| {
+            if self.step > 0 && ui.button("Back").clicked() {
+                self.step -= 1;
+            } else if main_button_when(ui, ready, if is_last { "Finish Setup" } else { "Next" }) {
+                if !is_last {
+                    self.step += 1;
+                } else {
+                    self.config.set_up = true;
+                    self.page = Page::Live;
+                    self.picker = None;
+                    self.restart(ui.ctx());
+                }
+            }
+        });
     }
 
     pub fn settings(&mut self, ui: &mut Ui) {
         title(ui, "Settings");
-        self.sources(ui, ["FFmpeg", "Game Video"]);
+        self.ffmpeg_source(ui);
+        self.video_source(ui);
         section(ui, "Short Resets");
         row(ui, |ui| {
             let name = ui.label("Ignore Attempts Under");
@@ -48,27 +125,33 @@ impl Window {
             }
             ui.label("Seconds");
         });
+        self.recordings_source(ui, "Recordings");
+    }
+
+    fn recordings_source(&mut self, ui: &mut Ui, name: &str) {
         let mut recordings = self.config.recordings.clone();
-        step(ui, "Recordings", if recordings.is_some() { "Configured" } else { "Optional" });
+        step(ui, name, if recordings.is_some() { "Configured" } else { "Optional" });
         note(ui, "Record with OBS, Streamlabs or Meld? Pick the folder they save to, and you can watch your finished runs.");
         choose_recordings(ui, &mut recordings);
         self.use_recordings(recordings);
     }
 
-    fn sources(&mut self, ui: &mut Ui, [ffmpeg, video]: [&str; 2]) {
-        step(ui, ffmpeg, if self.ffmpeg.is_some() { "Configured" } else { "Not Configured" });
+    fn ffmpeg_source(&mut self, ui: &mut Ui) {
+        step(ui, "FFmpeg", if self.ffmpeg.is_some() { "Configured" } else { "Not Configured" });
         note(ui, "This tracker uses FFmpeg, a free video program, to read and analyze your video.");
         if self.ffmpeg.is_none() {
             self.get_ffmpeg(ui);
         }
         self.choose_ffmpeg(ui);
+    }
+
+    fn video_source(&mut self, ui: &mut Ui) {
         let state = match self.report.map(|report| report.status) {
             None | Some(Status::WaitingForCamera) => NO_VIDEO,
-            Some(Status::LookingForTimer) => "Start a Run to Begin",
-            Some(Status::Counting) => "Configured",
+            Some(Status::LookingForTimer | Status::Counting) => "Configured",
         };
-        step(ui, video, state);
-        note(ui, "Pick your capture card or your emulator. Open the emulator first so it shows in the list.");
+        step(ui, "Game Video", state);
+        note(ui, PICK_VIDEO);
         self.choose_camera(ui);
         if emulator::program(&self.config.camera).is_none() {
             self.choose_area(ui);
@@ -79,21 +162,25 @@ impl Window {
 
     fn choose_camera(&mut self, ui: &mut Ui) {
         let mut camera = self.config.camera.clone();
-        let list =
-            egui::ComboBox::from_id_salt("camera").width(320.0).selected_text(label(&self.config.camera)).show_ui(ui, |ui| {
-                for found in &self.cameras {
-                    ui.selectable_value(&mut camera, found.clone(), label(found));
-                }
-            });
+        let shown = if camera.is_empty() { "Choose Game Video" } else { label(&self.config.camera) };
+        let list = egui::ComboBox::from_id_salt("camera").width(320.0).selected_text(shown).show_ui(ui, |ui| {
+            if self.cameras.is_empty() {
+                ui.label("Nothing Found Yet");
+            }
+            for found in &self.cameras {
+                ui.selectable_value(&mut camera, found.clone(), label(found));
+            }
+        });
         if list.inner.is_some() {
             self.list_cameras(ui.ctx());
         }
         if self.needs_newer_ffmpeg && emulator::program(&self.config.camera).is_some() {
-            note(ui, "Your FFmpeg is too old to read an emulator. Get version 8.1 or newer, then pick it above.");
+            note(ui, "Your FFmpeg is too old to read an emulator. Get version 8.1 or newer, then pick it here.");
         }
         if camera != self.config.camera {
             self.receive(ui.ctx());
             self.config.camera = camera;
+            self.picture_failed = false;
             self.use_area(None, ui.ctx());
             self.restart(ui.ctx());
         }
@@ -125,5 +212,17 @@ impl Window {
             self.find_ffmpeg(ui.ctx());
             self.restart(ui.ctx());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Step;
+
+    #[test]
+    fn ffmpeg_is_only_asked_for_when_missing() {
+        let rest = [Step::GameVideo, Step::Comparison, Step::Recordings];
+        assert_eq!(Step::needed(true), rest);
+        assert_eq!(Step::needed(false), [&[Step::Ffmpeg], &rest[..]].concat());
     }
 }

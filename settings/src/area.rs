@@ -1,14 +1,18 @@
 use std::io;
 use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 use eframe::egui::{self, Color32, ColorImage, CursorIcon, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2, pos2, vec2};
 use ninji_tracker::area::{Area, SMALLEST, Snapshot, WHOLE};
+use ninji_tracker::emulator;
 
 use crate::theme::{self, ACCENT, SURFACE, main_button, note};
-use crate::{Window, in_background};
+use crate::{RETRY, Window, in_background};
 
 const REACH: f32 = 18.0;
 const HANDLE: f32 = 6.0;
+const TALLEST_IN_SETUP: f32 = 400.0;
+const EVERYTHING: Area = Area { left: 0, top: 0, width: WHOLE, height: WHOLE };
 const DIMMED: Color32 = Color32::from_black_alpha(150);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -27,6 +31,10 @@ pub struct Picker {
 impl Picker {
     pub fn is_waiting(&self) -> bool {
         self.waiting.is_some()
+    }
+
+    pub fn has_picture(&self) -> bool {
+        self.picture.is_some()
     }
 }
 
@@ -56,7 +64,7 @@ fn grabbed(chosen: Rect, pointer: Pos2, size: Vec2) -> Grab {
     let near = corners.into_iter().filter(|&(corner, _)| away(corner) <= REACH);
     match near.min_by(|a, b| away(a.0).total_cmp(&away(b.0))) {
         Some((_, opposite)) => Grab::Corner(opposite),
-        None if chosen.contains(pointer) => Grab::Inside(pointer - chosen.min),
+        None if chosen.contains(pointer) && to_area(chosen) != EVERYTHING => Grab::Inside(pointer - chosen.min),
         None => Grab::Corner(pointer),
     }
 }
@@ -71,10 +79,13 @@ fn dragged(chosen: Rect, grab: Grab, pointer: Pos2) -> Rect {
     }
 }
 
-fn choose(ui: &mut Ui, picker: &mut Picker, picture: &TextureHandle) {
+fn fitted(ui: &Ui, picture: &TextureHandle, tallest: f32) -> Vec2 {
     let size = picture.resolution_vec2();
-    let scale = (ui.available_width() / size.x).min(1.0);
-    let (rect, response) = ui.allocate_exact_size(size * scale, Sense::drag());
+    size * (ui.available_width() / size.x).min(tallest / size.y).min(1.0)
+}
+
+fn choose(ui: &mut Ui, picker: &mut Picker, picture: &TextureHandle, tallest: f32) {
+    let (rect, response) = ui.allocate_exact_size(fitted(ui, picture, tallest), Sense::drag());
     let inside = |at: Pos2| ((at - rect.min) / rect.size()).to_pos2();
     if response.drag_started()
         && let Some(pressed) = ui.input(|input| input.pointer.press_origin())
@@ -123,7 +134,8 @@ impl Window {
         self.restart(context);
         let camera = self.config.camera.clone();
         let waiting = in_background(context, move || Snapshot::take(&ffmpeg, &camera));
-        let chosen = self.config.area.map_or(Rect::from_min_max(pos2(0.1, 0.1), pos2(0.9, 0.9)), to_rect);
+        let first = if self.config.set_up { Rect::from_min_max(pos2(0.1, 0.1), pos2(0.9, 0.9)) } else { to_rect(EVERYTHING) };
+        let chosen = self.config.area.map_or(first, to_rect);
         self.picker = Some(Picker { waiting: Some(waiting), picture: None, chosen, grab: None });
     }
 
@@ -135,6 +147,12 @@ impl Window {
             Ok(Snapshot { width, height, color }) => {
                 let image = ColorImage::from_rgb([width, height], &color);
                 picker.picture = Some(context.load_texture("game video", image, egui::TextureOptions::LINEAR));
+                self.picture_failed = false;
+            }
+            Err(_) if !self.config.set_up => {
+                self.picker = None;
+                self.picture_failed = true;
+                self.next_start = Instant::now() + RETRY;
             }
             Err(error) => {
                 self.picker = None;
@@ -149,6 +167,51 @@ impl Window {
             self.config.area = area;
             self.restart(context);
         }
+    }
+
+    pub fn show_game(&mut self, ui: &mut Ui) {
+        if self.config.camera.is_empty() || self.ffmpeg.is_none() {
+            return;
+        }
+        if self.picker.is_none() && Instant::now() >= self.next_start {
+            self.look_at_video(ui.ctx());
+        }
+        ui.add_space(10.0);
+        let is_emulator = emulator::program(&self.config.camera).is_some();
+        let ready = self.picker.take_if(|picker| picker.has_picture());
+        let Some((mut picker, picture)) = ready.and_then(|picker| picker.picture.clone().map(|picture| (picker, picture))) else {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Getting a picture of your game.");
+            });
+            if is_emulator {
+                note(ui, "Click your game to carry on. Some emulators pause when you click another window.");
+            } else if self.picture_failed {
+                note(ui, "No picture yet. Check that your console is on and no other app is using this video.");
+            }
+            return;
+        };
+        if is_emulator {
+            ui.image((picture.id(), fitted(ui, &picture, TALLEST_IN_SETUP)));
+        } else {
+            note(ui, "If the game doesn't fill the picture, drag a box around it. Close is good enough.");
+            choose(ui, &mut picker, &picture, TALLEST_IN_SETUP);
+            self.config.area = Some(to_area(picker.chosen)).filter(|&area| area != EVERYTHING);
+        }
+        self.picker = Some(picker);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("New Picture").clicked() {
+                self.look_at_video(ui.ctx());
+            }
+            ui.label("Not your game? Start it, then take a new picture.");
+            if self.config.area.is_some() && ui.button("Use Whole Picture").clicked() {
+                self.config.area = None;
+                if let Some(picker) = &mut self.picker {
+                    picker.chosen = to_rect(EVERYTHING);
+                }
+            }
+        });
     }
 
     pub fn choose_area(&mut self, ui: &mut Ui) {
@@ -171,7 +234,7 @@ impl Window {
             return;
         };
         note(ui, "Drag the box around the game. Close is good enough.");
-        choose(ui, &mut picker, &picture);
+        choose(ui, &mut picker, &picture, f32::INFINITY);
         let chosen = to_area(picker.chosen);
         self.picker = Some(picker);
         ui.add_space(8.0);
@@ -202,6 +265,8 @@ mod tests {
                 assert_eq!(Area::parse(&area.write()), Some(area));
             }
         }
+        let whole = to_rect(EVERYTHING);
+        assert!(grabbed(whole, pos2(0.4, 0.4), size) == Grab::Corner(pos2(0.4, 0.4)));
         let area = Area { left: 123, top: 45, width: 678, height: 901 };
         assert_eq!(to_area(to_rect(area)), area);
     }

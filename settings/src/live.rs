@@ -1,8 +1,10 @@
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 use ninji_tracker::attempts::Outcome;
 use ninji_tracker::control::Command;
+use ninji_tracker::look::BESTS;
 use ninji_tracker::timer::clock;
 
+use crate::overlay::GOLD;
 use crate::store::Attempt;
 use crate::theme::{ACCENT, CONTROL_LIT, INK, QUIET, SUNKEN, display, duration, main_button, section, title};
 use crate::{Page, Window};
@@ -71,12 +73,12 @@ pub fn key(ui: &mut Ui, color: Color32, label: &str) {
     ui.add_space(12.0);
 }
 
-fn stat(ui: &mut Ui, label: &str, value: &str) {
+fn stat(ui: &mut Ui, label: &str, value: &str, color: Color32) {
     ui.vertical(|ui| {
-        ui.label(RichText::new(value).font(display(38.0)).color(INK));
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        ui.label(RichText::new(value).font(display(38.0)).color(color));
         ui.label(label);
     });
-    ui.add_space(26.0);
 }
 
 impl Window {
@@ -87,15 +89,21 @@ impl Window {
         });
         let counts = self.counts;
         ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            stat(ui, "Attempts", &counts.attempts.to_string());
-            stat(ui, "Death + Resets", &counts.failed.to_string());
-            stat(ui, "Finishes", &counts.finished.to_string());
-            stat(ui, "Best Finish", &counts.best.map_or_else(|| "None".to_owned(), clock));
-            stat(ui, "Time Played", &duration(counts.played_seconds));
+        let (bests, golden) = (self.bests(), self.records.golden());
+        egui::Grid::new("stats").spacing([36.0, 16.0]).show(ui, |ui| {
+            for (index, label) in BESTS.into_iter().enumerate() {
+                let time = bests[index].map_or_else(|| "--".to_owned(), clock);
+                stat(ui, label, &time, if golden[index] { GOLD } else { INK });
+            }
+            ui.end_row();
+            stat(ui, "Attempts", &counts.attempts.to_string(), INK);
+            stat(ui, "Death + Resets", &counts.failed.to_string(), INK);
+            stat(ui, "Finishes", &counts.finished.to_string(), INK);
+            stat(ui, "Best Finish", &counts.best.map_or_else(|| "None".to_owned(), clock), INK);
+            stat(ui, "Time Played", &duration(counts.played_seconds), INK);
         });
 
-        section(ui, "Where Your Runs End");
+        section(ui, "Attempts by Time");
         let session = self.session();
         brick_chart(ui, &columns(self.attempts.iter().filter(|attempt| Some(attempt.session) == session)));
         ui.horizontal(|ui| {

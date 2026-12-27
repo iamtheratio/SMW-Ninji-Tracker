@@ -127,6 +127,19 @@ pub fn title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(display(30.0)).color(INK));
 }
 
+pub fn title_with(ui: &mut Ui, text: &str, state: &str) {
+    ui.horizontal(|ui| {
+        title(ui, text);
+        state_label(ui, state);
+    });
+}
+
+fn state_label(ui: &mut Ui, state: &str) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.label(RichText::new(state).color(QUIET));
+    });
+}
+
 pub fn section(ui: &mut Ui, text: &str) {
     ui.add_space(22.0);
     ui.label(RichText::new(text).font(display(20.0)).color(INK));
@@ -142,9 +155,7 @@ pub fn step(ui: &mut Ui, name: &str, state: &str) {
     ui.add_space(26.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new(name).font(display(20.0)).color(INK));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(state).color(QUIET));
-        });
+        state_label(ui, state);
     });
 }
 
@@ -188,7 +199,8 @@ pub fn location(ui: &mut Ui, place: Option<&str>, empty: &str, room_for_buttons:
     if let Some(place) = place {
         let button = Rect::from_min_max(egui::pos2(rect.right() - ROW, rect.top()), rect.max);
         room.max.x = button.left();
-        let clicked = ui.push_id(place, |ui| eye(ui, button, open)).inner;
+        let corner = egui::UiBuilder::new().id_salt(place).max_rect(button);
+        let clicked = eye(&mut ui.new_child(corner), button, open);
         if clicked && open {
             hide_locations(ui);
         } else if clicked {
@@ -260,7 +272,11 @@ pub fn compare_button(ui: &mut Ui, name: &str, selected: bool) -> egui::Response
 }
 
 pub fn main_button(ui: &mut Ui, text: &str) -> bool {
-    ui.add(egui::Button::new(RichText::new(text).color(SUNKEN).strong()).fill(ACCENT)).clicked()
+    main_button_when(ui, true, text)
+}
+
+pub fn main_button_when(ui: &mut Ui, ready: bool, text: &str) -> bool {
+    ui.add_enabled(ready, egui::Button::new(RichText::new(text).color(SUNKEN).strong()).fill(ACCENT)).clicked()
 }
 
 pub fn choice(ui: &mut Ui, text: &str, selected: bool) -> bool {

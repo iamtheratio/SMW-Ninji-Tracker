@@ -22,6 +22,7 @@ dd { margin: 0; font-size: var(--number-size, 34px); font-weight: var(--number-w
 dd.gold { color: #ffd24a; }
 #caption { display: flex; justify-content: space-between; align-items: center; padding: 0 var(--margin, 16px); font-size: var(--label-size, 15px); font-weight: 600; color: var(--number, #e6f1ff); white-space: nowrap; font-variant-numeric: tabular-nums; }
 canvas { display: block; }
+#map-soon { display: flex; justify-content: center; align-items: center; overflow: hidden; padding: 0 var(--margin, 16px); background: #071223; color: #e6f1ff; font-size: var(--label-size, 15px); font-weight: 600; text-align: center; text-wrap: balance; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -38,6 +39,7 @@ canvas { display: block; }
 <div><dt>Time Played</dt><dd id="played">0:00</dd></div>
 </dl>
 <canvas id="map" hidden></canvas>
+<div id="map-soon" hidden>Map will be generated after first completed run.</div>
 <div id="caption" hidden><span id="where"></span><span id="gap"></span></div>
 <canvas id="chart" hidden></canvas>
 </div>
@@ -46,11 +48,13 @@ const AHEAD = '#4ade80';
 const BEHIND = '#ff5c6c';
 const QUIET = '#8892b0';
 const SCREEN = 256;
+const LEVEL_HEIGHT = 184;
+const NO_LEVEL = { sections: [{ width: 20 * SCREEN, height: LEVEL_HEIGHT, path: [] }] };
 const WOBBLE = 2;
 const DELAY = 110;
 const BESTS = ['part-one', 'part-two', 'sum-of-best', 'full-run'];
 const byId = (id) => document.getElementById(id);
-const state = { look: null, level: null, wanted: 0, spot: null, worst: null, slow: [], ends: [], line: [], paces: [], icons: [null, null], trail: [], pictures: [], scale: 0, starts: [], length: 0, stale: true, drawn: '' };
+const state = { look: null, level: null, wanted: null, picture: 0, loaded: 0, spot: null, worst: null, slow: [], ends: [], line: [], paces: [], icons: [null, null], trail: [], pictures: [], scale: 0, starts: [], length: 0, stale: true, drawn: '' };
 const applied = {};
 
 function unchanged(name, chosen) {
@@ -110,17 +114,22 @@ function arrange() {
   if (!chosen) return;
   const { room } = chosen;
   const drawn = Boolean(known) && chosen.runFits;
-  const tallest = Math.max(1, ...(known?.sections ?? []).map((section) => section.height));
+  const waiting = !known && state.wanted === 0 && chosen.runFits;
+  const tallest = known ? Math.max(1, ...known.sections.map((section) => section.height)) : LEVEL_HEIGHT;
   state.scale = chosen.map ? Math.min(chosen.widestScale, chosen.tallestMap / tallest) : 0;
   const map = Math.floor(tallest * state.scale);
   byId('numbers').hidden = !chosen.shown.length && !chosen.bests.includes(true);
-  byId('numbers').classList.toggle('above', drawn);
+  byId('numbers').classList.toggle('above', drawn || waiting);
   byId('numbers').classList.toggle('single', chosen.columns === 1);
-  byId('caption').hidden = !drawn;
+  byId('caption').hidden = !drawn && !waiting;
+  if (waiting) for (const name of ['where', 'gap']) byId(name).textContent = '';
+  if (waiting) [state.starts, state.length] = [[0], NO_LEVEL.sections[0].width];
+  byId('map-soon').hidden = !waiting || !chosen.map;
+  byId('map-soon').style.height = `${map}px`;
   byId('caption').style.height = `${chosen.captionHeight}px`;
   for (const [id, height, wanted] of [['map', map, chosen.map], ['chart', room - map, chosen.chart]]) {
     const canvas = byId(id);
-    canvas.hidden = !drawn || !wanted;
+    canvas.hidden = !wanted || !(drawn || (waiting && id === 'chart'));
     if (canvas.width !== chosen.width) canvas.width = chosen.width;
     if (canvas.height !== Math.max(height, 1)) canvas.height = Math.max(height, 1);
   }
@@ -186,7 +195,10 @@ function pace(over) {
 const tone = (gap) => (state.paces.at(-1)?.settled === false ? QUIET : gap > 0 ? BEHIND : AHEAD);
 
 function at(progress) {
+  const isNew = state.wanted !== progress.level;
   state.wanted = progress.level;
+  state.picture = progress.picture;
+  if (isNew) arrange();
   if (!unchanged('ends', progress.ends)) {
     state.ends = progress.ends;
     state.stale = true;
@@ -277,7 +289,7 @@ function rivalAt(time) {
 }
 
 function bands() {
-  const known = (found) => found && found.section < state.level.sections.length;
+  const known = (found) => found && found.section < (state.level ?? NO_LEVEL).sections.length;
   const near = (one, other) => one.section === other.section && one.from < other.to && other.from < one.to;
   const text = ({ loss, why }) => `+${(loss / 100).toFixed(2)} ${why}`;
   const current = state.slow.filter(known);
@@ -289,7 +301,8 @@ function bands() {
 }
 
 function placing(spot, width, scale) {
-  const { starts, length, level: { sections } } = state;
+  const { starts, length } = state;
+  const { sections } = state.level ?? NO_LEVEL;
   const center = (starts[spot?.section ?? 0] + (spot?.x ?? sections[0].path[0]?.[1] ?? 0)) * scale;
   const left = Math.max(0, Math.min(center - width * 0.4, length * scale - width));
   return (section, x) => (starts[section] + x) * scale - left;
@@ -370,11 +383,11 @@ function drawMap(spot) {
 function drawChart(spot) {
   const canvas = byId('chart');
   const context = canvas.getContext('2d');
-  const { sections } = state.level;
+  const { sections } = state.level ?? NO_LEVEL;
   const { width, height } = canvas;
   context.clearRect(0, 0, width, height);
   if (!sections.length || (spot && spot.section >= sections.length)) return;
-  const across = placing(spot, width, byId('map').hidden ? width / state.length : state.scale);
+  const across = placing(spot, width, state.look.map ? state.scale : width / state.length);
   const most = Math.max(50, ...state.paces.map(({ gap }) => Math.abs(gap)));
   const middle = height / 2;
   const down = (gap) => middle + (gap / most) * (middle - 6);
@@ -418,8 +431,8 @@ function caption(spot) {
 }
 
 function draw(now) {
-  if (state.level && !byId('caption').hidden) {
-    const spot = state.spot ? current(now) : null;
+  if (!byId('caption').hidden) {
+    const spot = state.level && state.spot ? current(now) : null;
     const next = spot ? [spot.section, spot.x, spot.y, spot.time, spot.gap].join() : '';
     if (state.stale || next !== state.drawn) {
       if (!byId('map').hidden) drawMap(spot);
@@ -460,7 +473,10 @@ async function follow() {
     state.level = null;
     arrange();
   }
-  if (state.wanted !== 0 && state.level?.key !== state.wanted) await load('level.js');
+  if (state.wanted && (state.level?.key !== state.wanted || state.loaded !== state.picture)) {
+    state.loaded = state.picture;
+    await load('level.js');
+  }
   setTimeout(follow, state.level ? 60 : 500);
 }
 

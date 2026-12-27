@@ -15,7 +15,7 @@ pub const SCREENS: RangeInclusive<u32> = 1..=14;
 pub const ICON_SIZES: RangeInclusive<u32> = 10..=120;
 pub const CORNERS: RangeInclusive<u32> = 0..=60;
 
-const LEVEL_HEIGHT: f32 = 184.0;
+pub const LEVEL_HEIGHT: f32 = 184.0;
 const CHART_HEIGHT: f32 = 70.0;
 const MAP_SHARE: f32 = 0.75;
 const LINE: f32 = 4.0;
@@ -82,7 +82,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             width: 1080,
-            height: 263,
+            height: 0,
             font: "Segoe UI".to_owned(),
             label_size: 26,
             number_size: 60,
@@ -103,6 +103,7 @@ impl Default for Look {
             corner_radius: 0,
             icons: Icon::defaults(),
         }
+        .fitted()
     }
 }
 
@@ -143,6 +144,10 @@ fn count(chosen: &[bool]) -> usize {
 
 fn marks(chosen: &[bool]) -> String {
     chosen.iter().map(|&chosen| if chosen { '1' } else { '0' }).collect()
+}
+
+fn whole(height: f32) -> u32 {
+    (height.ceil() as u32).clamp(*HEIGHTS.start(), *HEIGHTS.end())
 }
 
 fn quoted(text: &str) -> String {
@@ -217,21 +222,19 @@ impl Look {
         if self.map { self.widest_scale().min(self.tallest_map() / level_height) } else { 0.0 }
     }
 
-    pub fn best_height(&self, has_level: bool) -> u32 {
-        let (with_map, with_chart) = (self.map && has_level, self.chart && has_level);
-        let map = if with_map { LEVEL_HEIGHT * self.widest_scale() } else { 0.0 };
-        let chart = if with_chart { CHART_HEIGHT.max(map * (1.0 / MAP_SHARE - 1.0)) } else { 0.0 };
-        let caption = if with_map || with_chart { self.caption_height() } else { 0.0 };
-        let height = LINE + self.text_height() + caption + map + chart;
-        (height.ceil() as u32).clamp(*HEIGHTS.start(), *HEIGHTS.end())
+    pub fn best_height(&self) -> u32 {
+        let map = if self.map { LEVEL_HEIGHT * self.widest_scale() } else { 0.0 };
+        let chart = if self.chart { CHART_HEIGHT.max(map * (1.0 / MAP_SHARE - 1.0)) } else { 0.0 };
+        let caption = if self.map || self.chart { self.caption_height() } else { 0.0 };
+        whole(LINE + self.text_height() + caption + map + chart)
     }
 
     pub fn with_room_for_level(self) -> Self {
-        if self.height == self.best_height(false) { self.fitted(true) } else { self }
+        if self.height == whole(LINE + self.text_height()) { self.fitted() } else { self }
     }
 
-    pub fn fitted(self, has_level: bool) -> Self {
-        Self { height: self.best_height(has_level), ..self }
+    pub fn fitted(self) -> Self {
+        Self { height: self.best_height(), ..self }
     }
 
     pub fn lines(&self) -> String {

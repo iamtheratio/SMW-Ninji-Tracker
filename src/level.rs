@@ -173,6 +173,13 @@ impl Level {
         }
     }
 
+    pub fn regenerated(&self, mut latest: Self) -> Option<Self> {
+        self.is_same_level(&latest).then(|| {
+            latest.follow_run(self);
+            latest
+        })
+    }
+
     pub fn is_same_level(&self, run: &Self) -> bool {
         let ends = |section: &Section| {
             let mut places = section.path.iter().filter_map(|step| step.mario.map(|(x, _)| x));

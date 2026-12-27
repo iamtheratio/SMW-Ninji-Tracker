@@ -30,7 +30,7 @@ use eframe::egui::{self, Frame, RichText, TextureHandle, Ui};
 use history::Filter;
 use ninji_tracker::attempts::Outcome;
 use ninji_tracker::bests::{self, Bests, Records};
-use ninji_tracker::config::{Config, find_ffmpeg};
+use ninji_tracker::config::{Against, Config, find_ffmpeg};
 use ninji_tracker::control::{Command, Ended, Message, Report, Status};
 use ninji_tracker::emulator::{can_capture, emulators, played_on};
 use ninji_tracker::icons::Icon;
@@ -42,6 +42,7 @@ use ninji_tracker::tally::{Counts, Tally};
 use ninji_tracker::timeline::{SlowSpot, SlowSpots};
 use ninji_tracker::timer::clock;
 use review::Review;
+use setup::Step;
 use store::{Attempt, Store};
 use theme::{INK, QUIET, SIDEBAR, SURFACE, display, page_link, title};
 use tracker::Tracker;
@@ -108,6 +109,7 @@ struct Window {
     review: Option<Review>,
     shared_worst: Option<Option<SlowSpot>>,
     shortest_sent: Option<u32>,
+    regenerate_sent: Option<bool>,
     spot: Option<Spot>,
     spot_is_shown: Arc<AtomicBool>,
     line: Vec<(usize, i32, i32)>,
@@ -117,6 +119,9 @@ struct Window {
     camera_list: Option<Receiver<(Vec<String>, bool)>>,
     cameras_asked: Option<Instant>,
     picker: Option<Picker>,
+    picture_failed: bool,
+    steps: Vec<Step>,
+    step: usize,
     problem: Option<String>,
     confirming: bool,
     copied_at: Option<Instant>,
@@ -164,6 +169,7 @@ impl Window {
             review: None,
             shared_worst: None,
             shortest_sent: None,
+            regenerate_sent: None,
             spot: None,
             spot_is_shown: Arc::default(),
             line: Vec::new(),
@@ -173,6 +179,9 @@ impl Window {
             camera_list: None,
             cameras_asked: None,
             picker: None,
+            picture_failed: false,
+            steps: Vec::new(),
+            step: 0,
             problem: loaded
                 .err()
                 .map(|error| format!("Your settings could not be read, so changes won't be saved. Open the app again. {error}")),
@@ -180,10 +189,12 @@ impl Window {
             copied_at: None,
         };
         window.level = KnownLevel::load(&window.folder, context);
-        if window.level.is_some() {
-            window.config.look = window.config.look.clone().with_room_for_level();
-        }
+        window.config.look = window.config.look.clone().with_room_for_level();
         window.find_ffmpeg(context);
+        window.steps = Step::needed(window.ffmpeg.is_some());
+        if !window.config.set_up && window.config.personal_best.is_none() {
+            window.config.against = Against::LatestBest;
+        }
         window.open_store();
         window.counts = Tally::load(&window.folder.join(SESSION)).unwrap_or_default().counts();
         window.viewable = saved_runs(&window.folder).into_iter().collect();
@@ -308,6 +319,7 @@ impl Window {
                     self.counts = report.counts;
                 }
                 Message::Map => self.use_new_map(context),
+                Message::Regenerated(is_same_level) => self.use_regenerated_map(is_same_level, context),
                 Message::Split(part_one) => self.records.split(part_one, self.known_bests()),
                 Message::Bests(times) => {
                     if self.config.game_bests != Some(times) {
@@ -333,6 +345,9 @@ impl Window {
     }
 
     fn keep_tracking(&mut self, context: &egui::Context) {
+        if !self.config.set_up && self.ffmpeg.is_some() {
+            return;
+        }
         self.receive(context);
         if let Some(tracker) = &mut self.tracker {
             if tracker.is_running() {
@@ -356,6 +371,7 @@ impl Window {
                 self.tracker = Some(tracker);
                 self.compared = None;
                 self.shortest_sent = None;
+                self.regenerate_sent = None;
                 for command in std::mem::take(&mut self.unsent) {
                     self.send(command);
                 }
@@ -369,6 +385,14 @@ impl Window {
         if self.tracker.is_some() && self.shortest_sent != Some(shortest) {
             self.shortest_sent = Some(shortest);
             self.send(Command::Shortest(shortest));
+        }
+    }
+
+    fn share_regenerate(&mut self) {
+        let wanted = self.config.regenerate_map;
+        if self.tracker.is_some() && self.regenerate_sent != Some(wanted) {
+            self.regenerate_sent = Some(wanted);
+            self.send(Command::Regenerate(wanted));
         }
     }
 
@@ -491,6 +515,7 @@ impl eframe::App for Window {
         self.check_study(&context);
         self.keep_comparison();
         self.share_shortest();
+        self.share_regenerate();
         if self.page != Page::Watch {
             self.watch.leave();
         }
@@ -498,10 +523,7 @@ impl eframe::App for Window {
         if self.config.set_up {
             self.pages(ui);
         } else {
-            egui::CentralPanel::default().frame(Frame::new().fill(SURFACE).inner_margin(26)).show(ui, |ui| {
-                self.show_problem(ui);
-                scrolling(ui, |ui| self.setup(ui));
-            });
+            self.setup(ui);
         }
         self.save();
         self.share_bests();

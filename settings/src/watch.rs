@@ -36,8 +36,8 @@ const BETWEEN: f32 = 16.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Kind {
-    #[default]
     Recording,
+    #[default]
     Attempt,
 }
 
@@ -202,7 +202,7 @@ pub struct Watch {
 impl Default for Watch {
     fn default() -> Self {
         Self {
-            sides: [Side { kind: Kind::Attempt, ..Side::default() }, Side::default()],
+            sides: Default::default(),
             is_ready: false,
             level: None,
             start: Start::default(),
@@ -417,7 +417,7 @@ fn signed(gap: i32) -> String {
 pub fn choose_recordings(ui: &mut Ui, recordings: &mut Option<PathBuf>) {
     ui.horizontal(|ui| {
         let chosen = recordings.as_ref().map(|path| path.display().to_string());
-        location(ui, chosen.as_deref(), "No Folder", BUTTON + 20.0);
+        location(ui, chosen.as_deref(), "No Folder", BUTTON + 10.0);
         if row_button(ui, "Browse")
             && let Some(folder) = rfd::FileDialog::new().pick_folder()
         {
@@ -439,6 +439,7 @@ impl Window {
             self.watch.advance(&ffmpeg, ui.ctx());
         }
         title(ui, "Watch");
+        self.explain_attempts(ui);
         ui.spacing_mut().item_spacing.x = BETWEEN;
         ui.columns(2, |sides| {
             for (index, ui) in sides.iter_mut().enumerate() {
@@ -461,6 +462,33 @@ impl Window {
         ui.add_space(20.0);
     }
 
+    fn watchable(&self) -> Vec<&Attempt> {
+        let has_map = self.level.is_some();
+        self.attempts.iter().filter(|attempt| is_finish(attempt) || (has_map && is_watchable(attempt))).collect()
+    }
+
+    fn explain_attempts(&mut self, ui: &mut Ui) {
+        if self.watch.sides.iter().all(|side| side.kind == Kind::Recording) {
+            return;
+        }
+        if self.config.recordings.is_none() {
+            section(ui, "Recordings Folder");
+            note(
+                ui,
+                "The Watch page uses your local recordings to play back each attempt. Select the folder where OBS, Streamlabs or Meld recordings are saved.",
+            );
+            let mut recordings = None;
+            choose_recordings(ui, &mut recordings);
+            self.use_recordings(recordings);
+        } else if self.watchable().is_empty() {
+            ui.add_space(8.0);
+            note(
+                ui,
+                "You don't have any attempts to watch yet. Keep this app open and record while you play, and your attempts will show up here after your first finish. To watch a video you already have, select Recording.",
+            );
+        }
+    }
+
     fn prepare_watch(&mut self, context: &egui::Context) {
         let level = self.level.as_ref().map(|known| known.recorded.key());
         if !self.watch.is_ready {
@@ -468,7 +496,10 @@ impl Window {
             self.watch.speed = self.config.playback_speed;
             self.watch.level = level;
             self.watch.sides[0].attempt = self.attempts.iter().rfind(is_finish).map(|attempt| attempt.id);
-            self.watch.sides[1].file.clone_from(&self.config.personal_best);
+            if self.config.personal_best.is_some() {
+                self.watch.sides[1].kind = Kind::Recording;
+                self.watch.sides[1].file.clone_from(&self.config.personal_best);
+            }
         } else if self.watch.level != level {
             self.watch.level = level;
             self.watch.sides.iter_mut().for_each(Side::forget);
@@ -592,15 +623,14 @@ impl Window {
             (side.kind, side.attempt, side.file.clone())
         };
         let has_map = self.level.is_some();
-        let watchable: Vec<&Attempt> =
-            self.attempts.iter().filter(|attempt| is_finish(attempt) || (has_map && is_watchable(attempt))).collect();
-        let mut recordings = self.config.recordings.clone();
+        let has_folder = self.config.recordings.is_some();
+        let watchable: Vec<Attempt> = self.watchable().into_iter().cloned().collect();
         let other = self.watch.sides[1 - index].attempt;
         let side = &mut self.watch.sides[index];
         row(ui, |ui| {
             ui.radio_value(&mut side.kind, Kind::Recording, "Recording");
             ui.radio_value(&mut side.kind, Kind::Attempt, "Attempt");
-            if side.kind == Kind::Attempt && has_map && recordings.is_some() {
+            if side.kind == Kind::Attempt && has_map && has_folder {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     for (name, outcome) in
                         [("Deaths", Some(Outcome::Failed)), ("Finishes", Some(Outcome::Finished)), ("All", None)]
@@ -616,7 +646,7 @@ impl Window {
         if side.kind == Kind::Recording {
             ui.horizontal(|ui| {
                 let chosen = side.file.as_ref().map(|path| path.display().to_string());
-                location(ui, chosen.as_deref(), "No Recording", BUTTON + 20.0);
+                location(ui, chosen.as_deref(), "Choose a Video", BUTTON + 10.0);
                 if row_button(ui, "Browse")
                     && let Some(path) = rfd::FileDialog::new().add_filter("Video", &["mkv", "mp4"]).pick_file()
                 {
@@ -624,30 +654,27 @@ impl Window {
                     side.forget();
                 }
             });
-        } else if recordings.is_none() {
-            note(ui, "Pick the folder where OBS, Streamlabs or Meld saves your recordings.");
-            choose_recordings(ui, &mut recordings);
-        } else if watchable.is_empty() {
-            note(ui, "Play while you record to watch your attempts here.");
         } else {
-            let is_listed = |attempt: &&&Attempt| side.listed.is_none_or(|outcome| attempt.outcome == outcome);
-            let listed: Vec<&Attempt> = watchable.iter().filter(is_listed).copied().collect();
+            let is_listed = |attempt: &&Attempt| side.listed.is_none_or(|outcome| attempt.outcome == outcome);
+            let listed: Vec<&Attempt> = watchable.iter().filter(is_listed).collect();
             side.attempt = pick(&listed, side.attempt, other);
             let picked = listed.iter().find(|attempt| Some(attempt.id) == side.attempt);
             let shown = picked.map_or_else(|| "No Attempts".to_owned(), |attempt| summary(attempt));
-            egui::ComboBox::from_id_salt(("run", index)).width(ui.available_width()).selected_text(shown).show_ui(ui, |ui| {
-                for attempt in listed.iter().rev() {
-                    let is_picked = side.attempt == Some(attempt.id);
-                    let color = if is_finish(attempt) && !is_picked { ACCENT } else { INK };
-                    ui.selectable_value(&mut side.attempt, Some(attempt.id), RichText::new(summary(attempt)).color(color));
-                }
+            let list = egui::ComboBox::from_id_salt(("run", index)).width(ui.available_width()).selected_text(shown);
+            ui.add_enabled_ui(has_folder && !watchable.is_empty(), |ui| {
+                list.show_ui(ui, |ui| {
+                    for attempt in listed.iter().rev() {
+                        let is_picked = side.attempt == Some(attempt.id);
+                        let color = if is_finish(attempt) && !is_picked { ACCENT } else { INK };
+                        ui.selectable_value(&mut side.attempt, Some(attempt.id), RichText::new(summary(attempt)).color(color));
+                    }
+                });
             });
         }
         if before != (side.kind, side.attempt, side.file.clone()) {
             side.forget();
             self.watch.pause();
         }
-        self.use_recordings(recordings);
     }
 
     pub fn use_recordings(&mut self, recordings: Option<PathBuf>) {

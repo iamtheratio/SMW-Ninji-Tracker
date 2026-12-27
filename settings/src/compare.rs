@@ -85,13 +85,7 @@ impl Window {
         title(ui, "Compare");
         ui.add_space(14.0);
         self.choose_comparison(ui);
-        if self.study.is_some() {
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Building the map from your video. This happens once.");
-            });
-        }
+        self.map_progress(ui);
         let mut is_new_level = false;
         if let Some(known) = &self.level {
             section(ui, &format!("Finish {}", clock(known.level.total)));
@@ -102,6 +96,18 @@ impl Window {
                 section_map(ui, known, index, ui.available_width() / widest as f32, true);
             }
             ui.add_space(10.0);
+            let is_waiting = self.config.regenerate_map;
+            ui.horizontal(|ui| {
+                if ui.button(if is_waiting { "Cancel" } else { "Regenerate Map" }).clicked() {
+                    self.config.regenerate_map = !is_waiting;
+                }
+                let text = if is_waiting {
+                    "Your map will be regenerated from your next finish."
+                } else {
+                    "Map looks wrong? Get a new one from your next finish. Your attempts and comparison stay the same."
+                };
+                ui.label(RichText::new(text).color(QUIET));
+            });
             ui.horizontal(|ui| {
                 is_new_level = ui.button("Start New Level").clicked();
                 ui.label(RichText::new("Clears this map. Your next finish or recording makes the new one.").color(QUIET));
@@ -117,6 +123,16 @@ impl Window {
             }
         });
         ui.add_space(20.0);
+    }
+
+    pub fn map_progress(&self, ui: &mut Ui) {
+        if self.study.is_some() {
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Building the map from your video. This happens once.");
+            });
+        }
     }
 
     pub fn choose_recording(&mut self, ui: &mut Ui) {
@@ -141,10 +157,6 @@ impl Window {
     fn start_new_level(&mut self, context: &egui::Context) {
         self.config.personal_best = None;
         self.forget_level(context);
-        let look = &mut self.config.look;
-        if look.height == look.best_height(true) {
-            look.height = look.best_height(false);
-        }
     }
 
     fn choose_icon(&mut self, ui: &mut Ui, runner: usize) {
@@ -204,6 +216,7 @@ impl Window {
     fn forget_level(&mut self, context: &egui::Context) {
         self.study = None;
         self.level = None;
+        self.config.regenerate_map = false;
         self.spot = None;
         self.line.clear();
         self.runs.clear();
@@ -240,7 +253,7 @@ impl Window {
             return;
         }
         let look = &mut self.config.look;
-        look.height = look.height.max(look.best_height(true));
+        look.height = look.height.max(look.best_height());
         self.find_runs();
         self.restart(context);
     }

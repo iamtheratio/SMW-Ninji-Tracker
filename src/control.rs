@@ -14,6 +14,7 @@ pub enum Command {
     Remove(Outcome, Option<u32>),
     Compare(Option<i64>),
     Shortest(u32),
+    Regenerate(bool),
 }
 
 impl Command {
@@ -29,6 +30,7 @@ impl Command {
             Self::Add(outcome, time) => attempt("add", outcome, time),
             Self::Remove(outcome, time) => attempt("remove", outcome, time),
             Self::Shortest(time) => format!("shortest,{time}"),
+            Self::Regenerate(wanted) => format!("regenerate,{}", u8::from(wanted)),
             Self::Compare(run) => format!("compare,{}", run.map_or_else(String::new, |run| run.to_string())),
         }
     }
@@ -39,6 +41,8 @@ impl Command {
             ["pause"] => Some(Self::Pause),
             ["resume"] => Some(Self::Resume),
             ["start-over"] => Some(Self::StartOver),
+            ["regenerate", "1"] => Some(Self::Regenerate(true)),
+            ["regenerate", "0"] => Some(Self::Regenerate(false)),
             ["compare", ""] => Some(Self::Compare(None)),
             ["compare", run] => run.parse().ok().map(|run| Self::Compare(Some(run))),
             ["shortest", time] => time.parse().ok().map(Self::Shortest),
@@ -67,7 +71,7 @@ impl Command {
             Self::Add(outcome, time) => tally.add(outcome, time),
             Self::Remove(outcome, time) => tally.remove(outcome, time),
             Self::Shortest(time) => tally.set_shortest(time),
-            Self::Compare(_) => {}
+            Self::Compare(_) | Self::Regenerate(_) => {}
         }
     }
 }
@@ -138,6 +142,7 @@ pub enum Message {
     Slow(SlowSpots),
     Kept(u32),
     Map,
+    Regenerated(bool),
 }
 
 impl Message {
@@ -163,11 +168,18 @@ impl Message {
         format!("kept,{number}")
     }
 
+    pub fn regenerated(is_same_level: bool) -> String {
+        format!("regenerated,{}", u8::from(is_same_level))
+    }
+
     pub const MAP: &str = "map";
 
     pub fn read(line: &str) -> Option<Self> {
         if line == Self::MAP {
             return Some(Self::Map);
+        }
+        if let Some(is_same_level) = line.strip_prefix("regenerated,") {
+            return Some(Self::Regenerated(is_same_level == "1"));
         }
         if let Some(part_one) = line.strip_prefix("split,") {
             return part_one.parse().ok().map(Self::Split);

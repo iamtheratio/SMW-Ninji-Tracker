@@ -24,6 +24,9 @@ fn each_ending_reaches_the_window() {
     for wrong in ["bests,1352,1590,2943,2972", "bests,1352,1590,2942,2900", "bests,0,0,0,0", "bests,1352,1590,2942"] {
         assert_eq!(Message::read(wrong), None);
     }
+    for is_same_level in [true, false] {
+        assert_eq!(Message::read(&Message::regenerated(is_same_level)), Some(Message::Regenerated(is_same_level)));
+    }
     assert_eq!(Message::read("ended,2,10,0,0,0"), None);
     assert_eq!(Message::read("ended,1,-4,0,0,0"), None);
 }
@@ -72,6 +75,7 @@ fn settings_survive_being_saved() {
         game_bests: Some([1352, 1590, 2942, 2972]),
         look,
         set_up: true,
+        regenerate_map: true,
     };
     assert_eq!(Config::read(&config.write()), config);
 }
@@ -110,6 +114,8 @@ fn reports_and_commands_are_read_back() {
         Command::StartOver,
         Command::Compare(Some(74)),
         Command::Compare(None),
+        Command::Regenerate(true),
+        Command::Regenerate(false),
     ] {
         assert_eq!(Command::read(&command.line()), Some(command));
     }
@@ -119,13 +125,13 @@ fn reports_and_commands_are_read_back() {
 #[test]
 fn the_first_overlay_fits_its_numbers() {
     let look = Look::default();
-    assert_eq!(look.clone().fitted(false), look);
-    assert!(look.best_height(true) > look.height);
+    assert_eq!(look.clone().fitted(), look);
+    assert!(look.run_fits());
 }
 
 #[test]
 fn a_wide_overlay_shows_more_of_the_level() {
-    let fitted = |width, screens| Look { width, screens, ..Look::default() }.fitted(true);
+    let fitted = |width, screens| Look { width, screens, ..Look::default() }.fitted();
     for (look, screens) in [(fitted(300, 0), 2), (fitted(1080, 0), 8), (fitted(1080, 14), 14)] {
         assert_eq!(look.screens(), screens);
         let across = look.width as f32 / (look.map_scale(184.0) * 256.0);
@@ -148,9 +154,11 @@ fn quick_resets_are_not_attempts() {
 }
 
 #[test]
-fn a_known_level_gets_its_room_on_the_overlay() {
+fn an_overlay_saved_without_a_map_gets_room_for_one() {
     let look = Look::default();
-    assert_eq!(look.clone().with_room_for_level(), look.clone().fitted(true));
+    let saved = Look { height: 263, ..look.clone() };
+    assert!(!saved.run_fits());
+    assert_eq!(saved.with_room_for_level(), look);
     let chosen = Look { height: 400, ..look };
     assert_eq!(chosen.clone().with_room_for_level(), chosen);
 }

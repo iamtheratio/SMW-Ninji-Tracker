@@ -20,7 +20,7 @@ use crate::theme::{self, BUTTON, OVERLAY_FONTS, duration, location, note, row, r
 
 const STAGE: Color32 = theme::SIDEBAR;
 const STAGE_MARGIN: f32 = 20.0;
-const GOLD: Color32 = Color32::from_rgb(255, 210, 74);
+pub const GOLD: Color32 = Color32::from_rgb(255, 210, 74);
 const ARC_STEPS: u8 = 24;
 const ROW: f32 = 38.0;
 
@@ -133,10 +133,13 @@ fn draw(
 
     let content = Rect::from_min_max(panel.min, line.right_top());
     let mut text = content;
-    let run = run.filter(|_| look.run_fits());
-    if let Some(run) = run {
+    if look.run_fits() {
         text.set_height(look.text_height() * scale);
-        map::draw(painter, Rect::from_min_max(text.left_bottom(), content.max), look, scale, run);
+        let below = Rect::from_min_max(text.left_bottom(), content.max);
+        match run {
+            Some(run) => map::draw(painter, below, look, scale, run),
+            None => map::draw_waiting(painter, below, look, scale),
+        }
     }
     let plain = solid(look.number_color);
     let times = (0..BESTS.len()).filter(|&index| look.bests[index]).map(|index| {
@@ -145,7 +148,7 @@ fn draw(
     });
     let counts = NUMBERS.iter().zip(values).zip(look.shown).filter(|&(_, shown)| shown);
     let counts = counts.map(|((&(_, name), value), _)| (name, value.clone(), plain));
-    write(&painter.with_clip_rect(panel), text, look, scale, run.is_some(), &[times.collect(), counts.collect()]);
+    write(&painter.with_clip_rect(panel), text, look, scale, look.run_fits(), &[times.collect(), counts.collect()]);
     round_corners(painter, panel, look.corner_radius as f32 * scale);
 }
 
@@ -233,7 +236,7 @@ impl Window {
             ui.checkbox(&mut look.chart, "Pace Chart");
         });
         if parts(look) != before {
-            look.height = look.best_height(self.level.is_some());
+            look.height = look.best_height();
         }
 
         if self.config.game_bests.is_none() {
@@ -258,7 +261,7 @@ impl Window {
         ui.add_space(10.0);
         if ui.button("Use Default Look").clicked() {
             let look = Look { icons: self.config.look.icons.clone(), ..Look::default() };
-            self.config.look = look.fitted(self.level.is_some());
+            self.config.look = look.fitted();
             self.font.clone_from(&self.config.look.font);
             self.font_previewed = theme::load_fonts(ui.ctx(), &self.font);
         }
@@ -271,7 +274,7 @@ impl Window {
             for (label, width, label_size, number_size) in [("Wide Strip", 1080, 26, 60), ("Side Panel", 300, 15, 34)] {
                 if ui.button(label).clicked() {
                     let look = Look { width, label_size, number_size, screens: 0, ..self.config.look.clone() };
-                    self.config.look = look.fitted(self.level.is_some());
+                    self.config.look = look.fitted();
                 }
             }
         });
@@ -291,7 +294,7 @@ impl Window {
             number(ui, "Screens Shown", &mut screens, SCREENS);
             if screens != look.screens() {
                 look.screens = screens;
-                look.height = look.best_height(self.level.is_some());
+                look.height = look.best_height();
             }
             number(ui, "Icon Size", &mut look.icon_size, ICON_SIZES);
         });

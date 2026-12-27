@@ -1,15 +1,18 @@
-use eframe::egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, TextureHandle, pos2, vec2};
+use eframe::egui::text::LayoutJob;
+use eframe::egui::{Align, Align2, Color32, Painter, Pos2, Rect, Stroke, TextureHandle, pos2, vec2};
 use ninji_tracker::level::{Level, SCREEN, Section};
-use ninji_tracker::look::Look;
+use ninji_tracker::look::{LEVEL_HEIGHT, Look};
 use ninji_tracker::progress::Spot;
 use ninji_tracker::timeline::{Pace, SlowSpot, SlowSpots, settle};
 use ninji_tracker::timer::clock;
 
 use crate::compare::KnownLevel;
-use crate::theme::{INK, QUIET, SURFACE, WHOLE, preview};
+use crate::theme::{INK, QUIET, SIDEBAR, SURFACE, WHOLE, preview};
 
 const AHEAD: Color32 = Color32::from_rgb(74, 222, 128);
 pub const BEHIND: Color32 = Color32::from_rgb(255, 92, 108);
+const NO_MAP: &str = "Map will be generated after first completed run.";
+const NO_LEVEL_SCREENS: usize = 20;
 
 pub struct Run<'a> {
     pub known: &'a KnownLevel,
@@ -125,8 +128,11 @@ fn draw_map(painter: &Painter, area: Rect, run: &Run, scale: f32, size: f32) {
     mark(&painter, run.icons[0], place(here), size, Some(run.tone(live.and_then(|spot| spot.gap))));
 }
 
-fn draw_chart(painter: &Painter, area: Rect, run: &Run, scale: f32) {
+fn draw_chart(painter: &Painter, area: Rect, look: &Look, run: &Run, zoom: f32) {
     let painter = painter.with_clip_rect(area);
+    let sections = &run.known.level.sections;
+    let whole = area.width() / start(&run.known.level, sections.len()).max(1.0);
+    let scale = if look.map { zoom } else { whole };
     let (level, line, left) = (&run.known.level, run.paces(), run.left(scale, area.width()));
     let across = |index: usize, x: i32| area.left() + (start(level, index) + x as f32) * scale - left;
     let most = line.iter().map(|(_, pace)| pace.gap.abs()).max().unwrap_or(0).max(50) as f32;
@@ -169,11 +175,36 @@ fn draw_caption(painter: &Painter, area: Rect, size: f32, spot: Spot, tone: Colo
     }
 }
 
-pub fn draw(painter: &Painter, area: Rect, look: &Look, scale: f32, run: &Run) {
-    let tallest = run.known.level.sections.iter().map(|section| section.height).max().unwrap_or(1) as f32;
+fn split(area: Rect, look: &Look, scale: f32, tallest: f32) -> (f32, [Rect; 3]) {
     let zoom = look.map_scale(tallest) * scale;
     let (map, below) = area.split_top_bottom_at_y(area.top() + tallest * zoom);
     let (caption, chart) = below.split_top_bottom_at_y(below.top() + look.caption_height() * scale);
+    (zoom, [map, caption, chart])
+}
+
+pub fn draw_waiting(painter: &Painter, area: Rect, look: &Look, scale: f32) {
+    let (zoom, [map, _, chart]) = split(area, look, scale, LEVEL_HEIGHT);
+    if look.chart {
+        let section = Section { width: NO_LEVEL_SCREENS * SCREEN as usize, ..Section::default() };
+        let level = Level { total: 0, sections: vec![section] };
+        let known = KnownLevel { recorded: level.run(), level, pictures: Vec::new() };
+        let run = Run { known: &known, spot: None, line: &[], worst: None, slow: SlowSpots::default(), icons: [None; 2] };
+        draw_chart(painter, chart, look, &run, zoom);
+    }
+    if !look.map {
+        return;
+    }
+    painter.rect_filled(map, 0.0, SIDEBAR);
+    let room = map.width() - 2.0 * look.margin() * scale;
+    let mut job = LayoutJob::simple(NO_MAP.to_owned(), preview(look.label_size as f32 * scale), INK, room);
+    job.halign = Align::Center;
+    let lines = painter.layout_job(job);
+    painter.galley(pos2(map.center().x, map.center().y - lines.size().y / 2.0), lines, INK);
+}
+
+pub fn draw(painter: &Painter, area: Rect, look: &Look, scale: f32, run: &Run) {
+    let tallest = run.known.level.sections.iter().map(|section| section.height).max().unwrap_or(1) as f32;
+    let (zoom, [map, caption, chart]) = split(area, look, scale, tallest);
     if look.map {
         draw_map(painter, map, run, zoom, look.icon_size as f32 * scale);
     }
@@ -187,8 +218,6 @@ pub fn draw(painter: &Painter, area: Rect, look: &Look, scale: f32, run: &Run) {
         );
     }
     if look.chart {
-        let level = &run.known.level;
-        let whole = chart.width() / start(level, level.sections.len()).max(1.0);
-        draw_chart(painter, chart, run, if look.map { zoom } else { whole });
+        draw_chart(painter, chart, look, run, zoom);
     }
 }

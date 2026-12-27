@@ -81,6 +81,18 @@ fn a_finished_run_can_be_raced_on_the_same_level() {
 }
 
 #[test]
+fn a_regenerated_map_keeps_the_run_being_raced() {
+    let (raced, mut latest) = (run(1000, 0), run(980, 5));
+    for part in &mut latest.sections {
+        *part = Section { path: std::mem::take(&mut part.path), ..section() };
+    }
+    let map = raced.regenerated(latest.clone()).unwrap();
+    assert_eq!((map.total, map.run()), (1000, raced.clone()));
+    assert_eq!(map.sections[0].picture(), latest.sections[0].picture());
+    assert_eq!(raced.regenerated(run(1400, 0)), None);
+}
+
+#[test]
 fn an_unfinished_attempt_is_kept_and_fits_only_its_own_map() {
     let folder = std::env::temp_dir().join(format!("ninji-ended-{}", std::process::id()));
     let mut level = run(1000, 0);

@@ -43,6 +43,7 @@ pub struct Progress {
     guides: Vec<Guide>,
     rival: Level,
     key: u64,
+    picture: u64,
     run: Vec<Section>,
     spot: Option<Spot>,
     furthest: i32,
@@ -56,10 +57,13 @@ impl Progress {
     pub fn new(level: Level) -> Self {
         let rival = level.run();
         let run = vec![Section::default(); rival.sections.len()];
+        let colors = level.sections.iter().flat_map(|section| section.colors.as_flattened());
+        let picture = colors.fold(0_u64, |sum, &color| (sum * 31 + u64::from(color)) % 1_000_003);
         let guides = level.sections.into_iter().map(Guide::new).collect();
         Self {
             guides,
             key: rival.key(),
+            picture,
             rival,
             run,
             spot: None,
@@ -156,7 +160,7 @@ impl Progress {
     }
 
     pub fn script(&self) -> String {
-        let mut text = format!("at({{\"level\":{},\"spot\":", self.key);
+        let mut text = format!("at({{\"level\":{},\"picture\":{},\"spot\":", self.key, self.picture);
         let _ = match self.spot {
             Some(Spot { section, x, y, time, gap }) => {
                 let gap = gap.map_or_else(|| "null".to_owned(), |gap| gap.to_string());

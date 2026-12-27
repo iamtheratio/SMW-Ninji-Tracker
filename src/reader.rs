@@ -216,6 +216,7 @@ struct Session<'a> {
     seen_as: String,
     folder: PathBuf,
     mapper: Option<Mapper>,
+    has_map: bool,
     overlay: Overlay,
     tally: Tally,
     save_file: PathBuf,
@@ -254,6 +255,7 @@ impl<'a> Session<'a> {
         let remembered = read_or_set_aside(&place_file, LARGEST_PLACE).unwrap_or_default();
         let place = remembered.split_once('\n').filter(|(name, _)| *name == seen_as).and_then(|(_, place)| Place::parse(place));
         let level = Level::load(&output.join(LEVEL));
+        let has_map = level.is_some();
         let mapper = level.is_none().then(|| Mapper::start(place));
         let progress = Progress::new(level.unwrap_or_default());
         overlay.show_progress(&progress);
@@ -264,6 +266,7 @@ impl<'a> Session<'a> {
             seen_as,
             folder: output.to_path_buf(),
             mapper,
+            has_map,
             overlay,
             tally,
             save_file,
@@ -285,11 +288,14 @@ impl<'a> Session<'a> {
     }
 
     fn obey(&mut self, command: Command) {
-        if let Command::Compare(run) = command {
-            self.compare(run);
-        } else {
-            command.apply(&mut self.tally);
-            self.save();
+        match command {
+            Command::Compare(run) => self.compare(run),
+            Command::Regenerate(wanted) if self.has_map => self.mapper = wanted.then(|| Mapper::start(self.place)),
+            Command::Regenerate(_) => {}
+            _ => {
+                command.apply(&mut self.tally);
+                self.save();
+            }
         }
     }
 
@@ -305,13 +311,24 @@ impl<'a> Session<'a> {
     }
 
     fn build_map(&mut self, frame: &Frame) -> io::Result<()> {
-        if let Some(level) = self.mapper.as_ref().and_then(|mapper| mapper.feed(frame)) {
-            self.mapper = None;
-            if write_level(&self.folder, &level).is_ok() {
-                self.progress = Progress::new(level);
-                self.overlay.show_progress(&self.progress);
-                writeln!(io::stdout(), "{}", Message::MAP)?;
-            }
+        let Some(latest) = self.mapper.as_ref().and_then(|mapper| mapper.feed(frame)) else { return Ok(()) };
+        self.mapper = None;
+        let level = if self.has_map {
+            Level::load(&self.folder.join(LEVEL)).and_then(|before| before.regenerated(latest))
+        } else {
+            Some(latest)
+        };
+        let written = level.filter(|level| write_level(&self.folder, level).is_ok());
+        let is_written = written.is_some();
+        if let Some(level) = written {
+            self.progress = Progress::new(level);
+            self.overlay.show_progress(&self.progress);
+        }
+        if self.has_map {
+            writeln!(io::stdout(), "{}", Message::regenerated(is_written))?;
+        } else if is_written {
+            self.has_map = true;
+            writeln!(io::stdout(), "{}", Message::MAP)?;
         }
         Ok(())
     }

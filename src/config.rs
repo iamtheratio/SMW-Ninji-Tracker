@@ -51,6 +51,7 @@ pub struct Config {
     pub shortest_attempt: u32,
     pub playback_speed: u32,
     pub set_up: bool,
+    pub regenerate_map: bool,
 }
 
 pub fn read_time(text: &str) -> Option<u32> {
@@ -67,7 +68,7 @@ pub fn read_time(text: &str) -> Option<u32> {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            camera: "OBS Virtual Camera".to_owned(),
+            camera: String::new(),
             area: None,
             ffmpeg: None,
             personal_best: None,
@@ -79,6 +80,7 @@ impl Default for Config {
             shortest_attempt: 200,
             playback_speed: 100,
             set_up: false,
+            regenerate_map: false,
         }
     }
 }
@@ -104,6 +106,7 @@ impl Config {
                     config.playback_speed = speed.unwrap_or(config.playback_speed);
                 }
                 "set-up" => config.set_up = value == "yes",
+                "regenerate-map" => config.regenerate_map = value == "yes",
                 "ffmpeg" => config.ffmpeg = Some(PathBuf::from(value)),
                 "recordings" => config.recordings = Some(PathBuf::from(value)),
                 "personal-best" => config.personal_best = Some(PathBuf::from(value)),
@@ -132,6 +135,9 @@ impl Config {
             if let Some(path) = path.as_deref().and_then(Path::to_str) {
                 text += &format!("{name}={path}\n");
             }
+        }
+        if self.regenerate_map {
+            text += "regenerate-map=yes\n";
         }
         if let Some(area) = self.area {
             text += &format!("game-area={}\n", area.write());
