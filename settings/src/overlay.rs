@@ -5,18 +5,17 @@ use std::path::Path;
 use std::process::Stdio;
 
 use eframe::egui::{self, Align, Color32, Layout, Rect, Sense, Ui, Vec2, pos2, vec2};
-use ninji_tracker::bests::{Bests, SUM_OF_BEST};
-use ninji_tracker::config::read_time;
+use ninji_tracker::bests::Bests;
 use ninji_tracker::look::{
     BESTS, CORNERS, Case, HEIGHTS, ICON_SIZES, Look, NUMBERS, SCREENS, STYLES, TEXT_SIZES, WIDTHS, font_is_allowed,
 };
 use ninji_tracker::overlay::PAGE_NAME;
 use ninji_tracker::recording::background;
-use ninji_tracker::timer::clock;
 
 use crate::Window;
 use crate::map::{self, Run};
-use crate::theme::{self, OVERLAY_FONTS, duration, location, note, room_for, row, row_button, section};
+use crate::store::shown;
+use crate::theme::{self, OVERLAY_FONTS, duration, location, note, room_for, row_button, section};
 use crate::words::{failure, fill, say};
 
 const STAGE: Color32 = theme::SIDEBAR;
@@ -158,7 +157,7 @@ fn draw(
     }
     let plain = solid(look.number_color);
     let times = (0..BESTS.len()).filter(|&index| look.bests[index]).map(|index| {
-        let time = bests[index].map_or_else(|| "--".to_owned(), clock);
+        let time = shown(bests[index]);
         (say(BESTS[index]), time, if golden[index] { GOLD } else { plain })
     });
     let counts = NUMBERS.iter().zip(values).zip(look.shown).filter(|&(_, shown)| shown);
@@ -252,10 +251,6 @@ impl Window {
         });
         if parts(look) != before {
             look.height = look.best_height();
-        }
-
-        if self.config.game_bests.is_none() {
-            self.personal_bests(ui);
         }
 
         ui.columns(2, |sides| {
@@ -356,26 +351,6 @@ impl Window {
             color(ui, say("Background"), &mut look.background_color);
             number(ui, say("Opacity (%)"), &mut look.background_opacity, 0..=100);
         });
-    }
-
-    fn personal_bests(&mut self, ui: &mut Ui) {
-        section(ui, say("Personal Bests"));
-        note(ui, say("These are read from the top left of your game. Type them here if your video hides that corner."));
-        row(ui, |ui| {
-            for (index, label) in BESTS.into_iter().enumerate().filter(|&(index, _)| index != SUM_OF_BEST) {
-                let name = ui.label(say(label));
-                let tracked = self.tracked_bests[index].map_or_else(|| "--".to_owned(), clock);
-                let text = &mut self.typed_bests[index];
-                let typed = ui.add(egui::TextEdit::singleline(text).hint_text(tracked).desired_width(64.0)).labelled_by(name.id);
-                if typed.changed() {
-                    self.config.bests[index] = read_time(text);
-                }
-                ui.add_space(12.0);
-            }
-        });
-        if self.typed_bests.iter().any(|text| !text.trim().is_empty() && read_time(text).is_none()) {
-            ui.label(say("Type each time in seconds, like 29.86."));
-        }
     }
 
     pub fn browser_source(&mut self, ui: &mut Ui) {

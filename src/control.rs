@@ -132,6 +132,55 @@ pub struct Ended {
     pub reached: Option<Reached>,
 }
 
+impl Ended {
+    pub fn finish(&self) -> Option<u32> {
+        self.time.filter(|_| self.outcome == Outcome::Finished)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub second: u32,
+    pub path: Option<u32>,
+    pub ended: Ended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scanned {
+    Length(u32),
+    Reached(u32),
+    Found(Found),
+}
+
+impl Scanned {
+    pub fn length(seconds: u32) -> String {
+        format!("length,{seconds}")
+    }
+
+    pub fn reached(second: u32) -> String {
+        format!("reached,{second}")
+    }
+
+    pub fn found(second: u32, path: Option<u32>, ended: &str) -> String {
+        format!("found,{second},{},{ended}", path.unwrap_or(0))
+    }
+
+    pub fn read(line: &str) -> Option<Self> {
+        let (kind, rest) = line.split_once(',')?;
+        match kind {
+            "length" => rest.parse().ok().map(Self::Length),
+            "reached" => rest.parse().ok().map(Self::Reached),
+            "found" => {
+                let mut parts = rest.splitn(3, ',');
+                let (second, path) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+                let Some(Message::Ended(ended)) = Message::read(parts.next()?) else { return None };
+                Some(Self::Found(Found { second, path: Some(path).filter(|&path| path > 0), ended }))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
     Report(Report),

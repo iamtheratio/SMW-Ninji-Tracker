@@ -21,7 +21,7 @@ use ninji_tracker::timer::{Place, clock};
 use crate::Window;
 use crate::compare::{KnownLevel, section_map};
 use crate::map::{color, mark, rival};
-use crate::store::{Attempt, MISSED, result};
+use crate::store::{Attempt, result, shown};
 use crate::theme::{
     ACCENT, INK, QUIET, SUNKEN, WHOLE, choice, display, location, main_button, note, room_for, row, row_button, section, title,
 };
@@ -480,9 +480,17 @@ fn pick(listed: &[&Attempt], picked: Option<i64>, other: Option<i64>) -> Option<
     picked.filter(|&picked| listed.iter().any(|attempt| attempt.id == picked)).or_else(latest)
 }
 
+pub fn pick_video(folder: Option<&Path>) -> Option<PathBuf> {
+    let mut picker = rfd::FileDialog::new().add_filter(say("Video"), &["mkv", "mp4"]);
+    if let Some(folder) = folder {
+        picker = picker.set_directory(folder);
+    }
+    picker.pick_file()
+}
+
 fn summary(attempt: &Attempt) -> String {
     let [part_one, part_two, total] =
-        [attempt.part_one, attempt.part_two(), attempt.time].map(|time| time.map_or_else(|| MISSED.to_owned(), clock));
+        [attempt.part_one, attempt.part_two(), attempt.time].map(shown);
     let result = say(if attempt.outcome == Outcome::Finished { "Finished" } else { result(attempt.outcome) });
     fill("Attempt {}: (P1: {}, P2: {}, Total: {}) - {}", &[&attempt.id, &part_one, &part_two, &total, &result])
 }
@@ -740,7 +748,7 @@ impl Window {
                 let chosen = side.file.as_ref().map(|path| path.display().to_string());
                 location(ui, chosen.as_deref(), say("Choose a Video"), room_for(ui, &[say("Browse")]));
                 if row_button(ui, say("Browse"))
-                    && let Some(path) = rfd::FileDialog::new().add_filter(say("Video"), &["mkv", "mp4"]).pick_file()
+                    && let Some(path) = pick_video(None)
                 {
                     side.file = Some(path);
                     side.forget();
@@ -849,7 +857,7 @@ mod tests {
     fn a_filter_moves_to_the_newest_attempt_it_lists() {
         let attempt = |id, outcome| Attempt {
             id,
-            session: 1,
+            session: Some(1),
             date: None,
             outcome,
             time: Some(1000),

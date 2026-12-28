@@ -287,6 +287,21 @@ pub fn main_button_when(ui: &mut Ui, ready: bool, text: &str) -> bool {
     ui.add_enabled(ready, egui::Button::new(RichText::new(text).color(SUNKEN).strong()).fill(ACCENT)).clicked()
 }
 
+pub fn ask(ui: &Ui, title: &str, text: &str, action: &str) -> Option<bool> {
+    let frame = egui::Frame::popup(ui.style()).inner_margin(24.0).corner_radius(8.0);
+    let answer = egui::Modal::new(egui::Id::unique("question")).frame(frame).show(ui.ctx(), |ui| {
+        ui.set_width(340.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.label(RichText::new(title).font(display(20.0)).color(INK));
+        ui.add_space(10.0);
+        ui.label(RichText::new(text).color(QUIET));
+        ui.add_space(24.0);
+        ui.horizontal(|ui| (main_button(ui, action), ui.button(say("Cancel")).clicked())).inner
+    });
+    let (confirmed, cancelled) = answer.inner;
+    (confirmed || cancelled || answer.should_close()).then_some(confirmed)
+}
+
 pub fn choice(ui: &mut Ui, text: &str, selected: bool) -> bool {
     let (color, fill) = if selected { (INK, CONTROL_LIT) } else { (QUIET, SURFACE) };
     ui.add(egui::Button::new(RichText::new(text).color(color)).fill(fill).selected(selected)).clicked()

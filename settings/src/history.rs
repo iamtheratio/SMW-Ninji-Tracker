@@ -10,10 +10,11 @@ use ninji_tracker::timer::clock;
 use crate::Window;
 use crate::store::{self, Attempt, Format};
 use crate::theme::{
-    ACCENT, INK, QUIET, SUNKEN, choice, compare_button, main_button, note, section, title, trash_button, view_button,
+    ACCENT, INK, QUIET, SUNKEN, ask, choice, compare_button, title, trash_button, view_button,
 };
 use crate::words::{failure, fill, say};
 
+const NEEDS_MAP: &str = "Finish a run first, so the app has a map of this level.";
 const ROW: f32 = 36.0;
 const NARROWEST: [f32; 11] = [58.0, 52.0, 122.0, 103.0, 39.0, 39.0, 50.0, 50.0, 52.0, 47.0, 92.0];
 const FIRST_TO_HIDE: [usize; 4] = [7, 1, 10, 2];
@@ -112,6 +113,13 @@ impl Window {
                         }
                     }
                 });
+                let import = ui.add_enabled(self.can_import(), egui::Button::new(say("Import")));
+                if import.clicked() {
+                    self.choose_import(ui.ctx());
+                }
+                if self.level.is_none() {
+                    import.on_disabled_hover_text(say(NEEDS_MAP));
+                }
                 ui.menu_button(say("Add Missed"), |ui| {
                     for outcome in [Outcome::Failed, Outcome::Finished] {
                         if ui.button(say(store::result(outcome))).clicked() {
@@ -130,6 +138,7 @@ impl Window {
                 }
             });
         }
+        self.show_import(ui);
         ui.add_space(6.0);
         self.table(ui);
     }
@@ -138,7 +147,7 @@ impl Window {
         let Filter { outcome, this_session } = self.filter;
         let session = self.session();
         let wanted = |attempt: &&Attempt| {
-            outcome.is_none_or(|outcome| attempt.outcome == outcome) && (!this_session || Some(attempt.session) == session)
+            outcome.is_none_or(|outcome| attempt.outcome == outcome) && (!this_session || attempt.session == session)
         };
         self.attempts.iter().filter(wanted).collect()
     }
@@ -165,7 +174,7 @@ impl Window {
                 let color = if attempt.outcome == Outcome::Finished { ACCENT } else { QUIET };
                 let texts = [
                     quiet(attempt.id.to_string()),
-                    quiet(attempt.session.to_string()),
+                    quiet(attempt.session.map_or_else(|| "-".to_owned(), |session| session.to_string())),
                     quiet(attempt.date.as_ref().map_or_else(unknown, |date| date.chars().take(TO_THE_MINUTE).collect())),
                     RichText::new(say(store::result(attempt.outcome))).color(color),
                     quiet(attempt.part_one.map_or_else(missed, clock)),
@@ -215,20 +224,12 @@ impl Window {
         let Some(attempt) = self.removing.clone() else {
             return;
         };
-        let answer = egui::Modal::new(egui::Id::unique("remove")).show(ui.ctx(), |ui| {
-            ui.set_width(340.0);
-            section(ui, &fill("Remove Attempt {}?", &[&attempt.id]));
-            note(ui, say("It will no longer count in your numbers."));
-            ui.add_space(10.0);
-            ui.horizontal(|ui| (main_button(ui, say("Remove")), ui.button(say("Cancel")).clicked())).inner
-        });
-        let (confirmed, cancelled) = answer.inner;
+        let name = fill("Remove Attempt {}?", &[&attempt.id]);
+        let Some(confirmed) = ask(ui, &name, say("It will no longer count in your numbers."), say("Remove")) else { return };
         if confirmed {
             self.set_removed(&attempt, true);
         }
-        if confirmed || cancelled || answer.should_close() {
-            self.removing = None;
-        }
+        self.removing = None;
     }
 
     fn set_removed(&mut self, attempt: &Attempt, removed: bool) {
@@ -237,11 +238,12 @@ impl Window {
             self.problem = Some(failure("That attempt could not be changed: {}", &error));
             return;
         }
-        if Some(attempt.session) == self.session() {
+        if attempt.session == self.session() {
             let Attempt { outcome, time, .. } = *attempt;
             self.send(if removed { Command::Remove(outcome, time) } else { Command::Add(outcome, time) });
         }
-        if removed && self.attempts.last().is_some_and(|latest| latest.id == attempt.id) {
+        let live = self.attempts.iter().filter(|attempt| attempt.session.is_some());
+        if removed && live.map(|attempt| attempt.id).max() == Some(attempt.id) {
             self.records = Records::default();
         }
         self.removed = removed.then(|| attempt.clone());

@@ -68,7 +68,7 @@ fn seek_to(frame: u32) -> String {
     format!("{:.6}", (f64::from(frame) - EARLY).max(0.0) / f64::from(FRAMES_PER_SECOND))
 }
 
-fn video_options(path: &Path, decoder: &str) -> io::Result<Vec<OsString>> {
+pub(crate) fn video_options(path: &Path, decoder: &str) -> io::Result<Vec<OsString>> {
     let kind = path.extension().unwrap_or_default().to_ascii_lowercase();
     let format = match kind.to_str() {
         Some("mkv") => "matroska",
@@ -93,7 +93,7 @@ fn camera_options(name: &str) -> io::Result<Vec<OsString>> {
 }
 
 const FRAMES_AHEAD: usize = 2;
-const ANY_DECODER: &str = "auto";
+pub(crate) const ANY_DECODER: &str = "auto";
 const EARLY: f64 = 0.25;
 const QUICK_TO_START: &str = "none";
 

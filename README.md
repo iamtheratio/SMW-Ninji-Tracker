@@ -50,6 +50,7 @@ See when each attempt ended, and on which screen.
 - **Eye:** see that attempt on the map. If the eye is gray, the tracker has no path saved for it.
 - **Trash can:** remove an attempt.
 - **Add Missed:** add an attempt the tracker missed.
+- **Import:** add attempts from an MKV or MP4 recording. Attempts already in your list are skipped. Only import recordings of the level you're on, because their times count toward your PBs.
 - **Export:** save your list as text, CSV or JSON.
 
 ### See one attempt on the map
@@ -98,7 +99,7 @@ Pick the run you want to race against:
 
 You can also pick an icon for each run or upload your own.
 
-Playing a new level? Press **Start New Level**. Your next finish makes the new map.
+Playing a new level? Press **Start New Level**. It clears your map and PBs, and your next finish makes the new map. Your attempts stay.
 
 ## Watch
 
@@ -119,6 +120,13 @@ Recording in standard MP4? Stop recording before you open **Watch**. MKV works w
 
 Change your language, FFmpeg, game video or recordings folder. You can also choose which short resets to ignore.
 
+Under **Personal Bests**, pick where your PBs come from:
+
+- **Fastest of Both:** the faster of the two below.
+- **Game Screen:** the times in the top left of your game.
+- **Saved Attempts:** the fastest times in your attempt list.
+- **Your Own Time:** type a time to use it instead, until you beat it.
+
 ![The Settings page](docs/screenshots/preferences.png)
 
 ## Common questions
@@ -138,6 +146,9 @@ Not if they're under 2 seconds. You can change that in **Settings**.
 
 **It counted something wrong. Can I fix it?**
 Yes. On the **Attempts** page, press the trash can to remove an attempt, or **Add Missed** to add one.
+
+**My PB is wrong. Can I fix it?**
+Yes. In **Settings**, pick another choice under **Personal Bests** or type your own time.
 
 **The map looks wrong. Can I fix it?**
 Yes. On the **Compare** page, press **Regenerate Map**, then finish a run. You keep your attempts and the run you're racing.

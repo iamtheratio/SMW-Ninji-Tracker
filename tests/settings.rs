@@ -1,7 +1,8 @@
 use ninji_tracker::area::Area;
 use ninji_tracker::attempts::{Ending, Outcome};
+use ninji_tracker::bests::Origin;
 use ninji_tracker::config::{Against, Config, Watched, read_time};
-use ninji_tracker::control::{Command, Ended, Message, Reached, Report, Status};
+use ninji_tracker::control::{Command, Ended, Found, Message, Reached, Report, Scanned, Status};
 use ninji_tracker::language::Language;
 use ninji_tracker::look::{Case, Look};
 use ninji_tracker::progress::Spot;
@@ -30,6 +31,21 @@ fn each_ending_reaches_the_window() {
     }
     assert_eq!(Message::read("ended,2,10,0,0,0"), None);
     assert_eq!(Message::read("ended,1,-4,0,0,0"), None);
+}
+
+#[test]
+fn each_scanned_attempt_reaches_the_window() {
+    let ending = Ending { outcome: Outcome::Finished, frame: 90, time: 2960, part_one: Some(1362) };
+    let ended = Ended { outcome: Outcome::Finished, time: Some(2960), part_one: Some(1362), reached: None };
+    for path in [None, Some(4)] {
+        let line = Scanned::found(958, path, &Message::ended(ending, None));
+        assert_eq!(Scanned::read(&line), Some(Scanned::Found(Found { second: 958, path, ended })));
+    }
+    assert_eq!(Scanned::read(&Scanned::length(1173)), Some(Scanned::Length(1173)));
+    assert_eq!(Scanned::read(&Scanned::reached(5)), Some(Scanned::Reached(5)));
+    for wrong in ["", "found,1,0", "found,1,0,pause", "length,-1", "other,1"] {
+        assert_eq!(Scanned::read(wrong), None);
+    }
 }
 
 #[test]
@@ -81,6 +97,10 @@ fn settings_survive_being_saved() {
         against: Against::Attempt(74),
         bests: [Some(1320), None, None, Some(2986)],
         game_bests: Some([1352, 1590, 2942, 2972]),
+        bests_from: Some(Origin::Saved),
+        bests_since: 1_798_300_000,
+        typed_at: [1_798_300_100, 0, 0, 1_798_300_200],
+        old_game_bests: Some([1360, 1600, 2960, 2990]),
         look,
         set_up: true,
         regenerate_map: true,

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::recording::{file_address, quiet};
+use crate::recording::{ANY_DECODER, quiet, video_options};
 
 const DEEPEST: usize = 4;
 const MOST_FILES: usize = 20_000;
@@ -47,6 +47,10 @@ fn unix(time: io::Result<SystemTime>) -> Option<i64> {
     i64::try_from(time.ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()
 }
 
+pub fn named_time(video: &Path) -> Option<i64> {
+    time_in_name(&video.file_stem()?.to_string_lossy())
+}
+
 fn collect(folder: &Path, depth: usize, videos: &mut Vec<Video>) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let Ok(kind) = entry.file_type() else { continue };
@@ -59,7 +63,7 @@ fn collect(folder: &Path, depth: usize, videos: &mut Vec<Video>) {
             continue;
         }
         if let Some(saved) = entry.metadata().ok().and_then(|details| unix(details.modified())) {
-            let named = path.file_stem().and_then(|name| time_in_name(&name.to_string_lossy()));
+            let named = named_time(&path);
             videos.push(Video { path, named, saved });
         }
     }
@@ -72,9 +76,16 @@ fn read_length(report: &str) -> Option<i64> {
 }
 
 fn length(ffmpeg: &Path, video: &Path) -> Option<i64> {
-    let options = ["-nostdin", "-protocol_whitelist", "file", "-i"];
-    let output = quiet(ffmpeg).args(options).arg(file_address(video)).stdin(Stdio::null()).output().ok()?;
+    let output = quiet(ffmpeg).args(video_options(video, ANY_DECODER).ok()?).stdin(Stdio::null()).output().ok()?;
     read_length(&String::from_utf8_lossy(&output.stderr))
+}
+
+pub fn seconds_long(ffmpeg: &Path, video: &Path) -> Option<u32> {
+    length(ffmpeg, video).and_then(|seconds| u32::try_from(seconds).ok())
+}
+
+pub fn saved_at(video: &Path) -> Option<i64> {
+    unix(fs::metadata(video).ok()?.modified())
 }
 
 pub fn recordings_of(ffmpeg: &Path, folder: &Path, moment: Moment) -> impl Iterator<Item = (PathBuf, u32)> {

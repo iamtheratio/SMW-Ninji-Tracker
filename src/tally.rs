@@ -129,7 +129,7 @@ impl Tally {
     }
 
     pub fn is_real(&self, ending: &Ending) -> bool {
-        ending.outcome == Outcome::Finished || ending.time >= self.shortest
+        ending.outcome.counts(ending.time, self.shortest)
     }
 
     pub fn advance(&mut self, frame: u64, ending: Option<Ending>, running: Option<u32>) {

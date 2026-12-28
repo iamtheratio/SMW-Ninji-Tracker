@@ -12,6 +12,39 @@ pub const FULL_RUN: usize = 3;
 const CHECK_EVERY: u32 = 30;
 const SURE_AFTER: u32 = 3;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Origin {
+    #[default]
+    Fastest,
+    Game,
+    Saved,
+}
+
+impl Origin {
+    pub const ALL: [Self; 3] = [Self::Fastest, Self::Game, Self::Saved];
+
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Fastest => "fastest",
+            Self::Game => "game",
+            Self::Saved => "saved",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|origin| origin.code() == code)
+    }
+
+    pub fn bests(self, game: Option<GameBests>, saved: Bests) -> Bests {
+        let shown = game.map(|times| times.map(Some));
+        match self {
+            Self::Fastest => faster(shown.unwrap_or_default(), saved),
+            Self::Game => shown.unwrap_or(saved),
+            Self::Saved => saved,
+        }
+    }
+}
+
 pub fn checked(bests: GameBests) -> Option<GameBests> {
     let [part_one, part_two, sum, full] = bests;
     let real = part_one >= SHORTEST_PART && part_two >= SHORTEST_PART;
@@ -34,15 +67,15 @@ fn sum(bests: Bests) -> Option<u32> {
     bests[PART_ONE].zip(bests[PART_TWO]).map(|(part_one, part_two)| part_one + part_two)
 }
 
-pub fn known(game: Option<GameBests>, tracked: Bests, typed: Bests) -> Bests {
-    game.map_or_else(
-        || {
-            let mut bests = faster(tracked, typed);
-            bests[SUM_OF_BEST] = sum(bests);
-            bests
-        },
-        |times| times.map(Some),
-    )
+fn part_two(part_one: Option<u32>, finish: Option<u32>) -> Option<u32> {
+    finish?.checked_sub(part_one?)
+}
+
+pub fn known(found: Bests, typed: Bests, later: Bests) -> Bests {
+    let beaten = |index: usize| typed[index].map(|time| later[index].map_or(time, |later| later.min(time)));
+    let mut bests: Bests = std::array::from_fn(|index| beaten(index).or(found[index]));
+    bests[SUM_OF_BEST] = sum(bests);
+    bests
 }
 
 pub fn absorb(game: GameBests, beaten: Bests) -> GameBests {
@@ -123,7 +156,7 @@ impl Records {
             self.split(part_one, known);
         }
         if let Some(total) = finish {
-            if let Some(part_two) = part_one.and_then(|part_one| total.checked_sub(part_one)) {
+            if let Some(part_two) = part_two(part_one, finish) {
                 self.time(PART_TWO, part_two, known);
                 self.sum(known);
             }
@@ -146,7 +179,7 @@ impl Records {
 
 #[cfg(test)]
 mod tests {
-    use super::{Records, absorb, known};
+    use super::{Origin, Records, absorb, known};
 
     #[test]
     fn a_best_stays_gold_until_the_next_run_ends() {
@@ -167,12 +200,26 @@ mod tests {
     }
 
     #[test]
-    fn the_game_knows_best() {
-        let (tracked, typed) = ([Some(1400), None, None, Some(2986)], [Some(1500), Some(1600), None, Some(2980)]);
-        assert_eq!(known(None, tracked, typed), [Some(1400), Some(1600), Some(3000), Some(2980)]);
-        assert_eq!(known(None, tracked, [None; 4]), tracked);
-        let game = [1352, 1590, 2942, 2972];
-        assert_eq!(known(Some(game), [Some(1); 4], typed), game.map(Some));
+    fn an_erased_game_time_does_not_erase_the_saved_one() {
+        let (game, saved) = ([1352, 1590, 2942, 2972], [Some(1354), Some(1596), None, Some(2966)]);
+        assert_eq!(Origin::Fastest.bests(Some(game), saved), [Some(1352), Some(1590), Some(2942), Some(2966)]);
+        assert_eq!(Origin::Game.bests(Some(game), saved), game.map(Some));
+        assert_eq!(Origin::Saved.bests(Some(game), saved), saved);
+        for origin in Origin::ALL {
+            assert_eq!(origin.bests(None, saved), saved);
+            assert_eq!(Origin::from_code(origin.code()), Some(origin));
+        }
+        assert_eq!(Origin::Saved.bests(Some(game), [None; 4]), [None; 4]);
+    }
+
+    #[test]
+    fn a_typed_time_wins_until_it_is_beaten() {
+        let found = [Some(1352), Some(1590), Some(2942), Some(2972)];
+        let typed = [Some(1360), None, None, Some(2980)];
+        assert_eq!(known(found, typed, [None; 4]), [Some(1360), Some(1590), Some(2950), Some(2980)]);
+        assert_eq!(known(found, typed, [Some(1370), Some(1580), None, Some(2990)]), known(found, typed, [None; 4]));
+        assert_eq!(known(found, typed, [Some(1356), None, None, Some(2970)]), [Some(1356), Some(1590), Some(2946), Some(2970)]);
+        assert_eq!(known(found, [None; 4], [Some(1300); 4]), found);
     }
 
     #[test]

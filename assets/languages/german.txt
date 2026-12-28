@@ -274,8 +274,8 @@ Karte falsch? Dein nächster beendeter Run erstellt eine neue. Versuche und Verg
 Start New Level
 Neues Level starten
 
-Clears this map. Your next finish or recording makes the new one.
-Löscht diese Karte. Dein nächster beendeter Run oder deine nächste Aufnahme erstellt die neue.
+Clears this map and your PBs. Your next finish or recording makes the new map. Your attempts stay.
+Löscht diese Karte und deine PBs. Dein nächster beendeter Run oder deine nächste Aufnahme erstellt die neue Karte. Deine Versuche bleiben.
 
 Your Icon
 Dein Icon
@@ -619,8 +619,44 @@ Deckkraft (%)
 Personal Bests
 Persönliche Bestzeiten
 
-These are read from the top left of your game. Type them here if your video hides that corner.
-Diese Zeiten werden oben links aus deinem Spiel gelesen. Gib sie hier ein, wenn dein Video diese Ecke verdeckt.
+Import
+Importieren
+
+Clears this map and your PBs. Your attempts stay.
+Löscht diese Karte und deine PBs. Deine Versuche bleiben.
+
+Finish a run first, so the app has a map of this level.
+Beende zuerst einen Run, damit die App eine Karte dieses Levels hat.
+
+Reading Recording
+Aufnahme wird gelesen
+
+Reading Recording: {}%
+Aufnahme wird gelesen: {}%
+
+That recording could not be read, or it has no Ninji timer.
+Diese Aufnahme konnte nicht gelesen werden oder enthält keinen Ninji-Timer.
+
+No New Attempts
+Keine neuen Versuche
+
+Add All
+Alle hinzufügen
+
+Add Finishes
+Geschaffte hinzufügen
+
+Fastest of Both
+Schnellste von beiden
+
+Game Screen
+Spielbildschirm
+
+Saved Attempts
+Gespeicherte Versuche
+
+Your Own Time
+Eigene Zeit
 
 Type each time in seconds, like 29.86.
 Gib jede Zeit in Sekunden ein, zum Beispiel 29.86.

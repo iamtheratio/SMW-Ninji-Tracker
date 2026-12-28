@@ -89,9 +89,9 @@ pub fn save_ended(folder: &Path, number: u32, run: &Level) -> io::Result<()> {
     run.save(&ended_file(folder, number))
 }
 
-pub fn keep_ended(folder: &Path, number: u32, attempt: i64) -> io::Result<()> {
+pub fn keep_ended(from: &Path, folder: &Path, number: u32, attempt: i64) -> io::Result<()> {
     fs::create_dir_all(folder.join(RUNS))?;
-    fs::rename(ended_file(folder, number), run_file(folder, attempt))
+    fs::rename(ended_file(from, number), run_file(folder, attempt))
 }
 
 pub fn saved_runs(folder: &Path) -> Vec<i64> {

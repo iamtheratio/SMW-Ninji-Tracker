@@ -104,7 +104,7 @@ fn an_unfinished_attempt_is_kept_and_fits_only_its_own_map() {
     short.sections[0].path.truncate(20);
     save_ended(&folder, 3, &short).unwrap();
     assert_eq!(Message::read(&Message::kept(3)), Some(Message::Kept(3)));
-    keep_ended(&folder, 3, 41).unwrap();
+    keep_ended(&folder, &folder, 3, 41).unwrap();
     assert_eq!(saved_runs(&folder), [41]);
     let kept = Level::load(&run_file(&folder, 41)).unwrap();
     assert_eq!(kept, short);

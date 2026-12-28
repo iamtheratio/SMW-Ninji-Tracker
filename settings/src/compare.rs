@@ -12,9 +12,11 @@ use ninji_tracker::timeline::SlowSpots;
 use ninji_tracker::timer::clock;
 
 use crate::Window;
-use crate::theme::{ACCENT, CONTROL, INK, QUIET, SUNKEN, WHOLE, display, location, room_for, row_button, section, title};
+use crate::theme::{ACCENT, CONTROL, INK, QUIET, SUNKEN, WHOLE, ask, display, location, room_for, row_button, section, title};
+use crate::watch::pick_video;
 use crate::words::{self, failure, fill, say};
 
+const CLEARED: &str = "Clears this map and your PBs. Your next finish or recording makes the new map. Your attempts stay.";
 const LONGEST_REASON: u64 = 500;
 const TILE: f32 = 56.0;
 
@@ -87,7 +89,6 @@ impl Window {
         ui.add_space(14.0);
         self.choose_comparison(ui);
         self.map_progress(ui);
-        let mut is_new_level = false;
         if let Some(known) = &self.level {
             section(ui, &fill("Finish {}", &[&clock(known.level.total)]));
             let widest = known.level.sections.iter().map(|section| section.width).max().unwrap_or(1);
@@ -110,13 +111,11 @@ impl Window {
                 ui.label(RichText::new(text).color(QUIET));
             });
             ui.horizontal(|ui| {
-                is_new_level = ui.button(say("Start New Level")).clicked();
-                ui.label(RichText::new(say("Clears this map. Your next finish or recording makes the new one.")).color(QUIET));
+                self.is_new_level |= ui.button(say("Start New Level")).clicked();
+                ui.label(RichText::new(say(CLEARED)).color(QUIET));
             });
         }
-        if is_new_level {
-            self.start_new_level(ui.ctx());
-        }
+        self.confirm_new_level(ui);
         ui.columns(2, |sides| {
             for (runner, name) in [say("Your Icon"), say("Comparison Icon")].into_iter().enumerate() {
                 section(&mut sides[runner], name);
@@ -124,6 +123,19 @@ impl Window {
             }
         });
         ui.add_space(20.0);
+    }
+
+    fn confirm_new_level(&mut self, ui: &mut Ui) {
+        if !self.is_new_level {
+            return;
+        }
+        let (name, text) = (say("Start New Level"), say("Clears this map and your PBs. Your attempts stay."));
+        let Some(confirmed) = ask(ui, name, text, name) else { return };
+        if confirmed {
+            self.start_new_level(ui.ctx());
+            self.forget_bests();
+        }
+        self.is_new_level = false;
     }
 
     pub fn map_progress(&self, ui: &mut Ui) {
@@ -143,7 +155,7 @@ impl Window {
             let shown = if chosen.is_some() { &buttons[..] } else { &buttons[..1] };
             location(ui, chosen.as_deref(), say("No Recording"), room_for(ui, shown));
             if row_button(ui, say("Browse"))
-                && let Some(path) = rfd::FileDialog::new().add_filter(say("Video"), &["mkv", "mp4"]).pick_file()
+                && let Some(path) = pick_video(None)
             {
                 self.config.personal_best = Some(path);
                 self.config.against = Against::Recording;

@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use crate::area::Area;
 use crate::attempts::{Outcome, Watcher};
 use crate::bests::Reader;
-use crate::control::{Command, Message, Report, Status};
+use crate::control::{Command, Message, Report, Scanned, Status};
 use crate::files::{numbers, read_or_set_aside, replace};
 use crate::level::Level;
-use crate::library::{Moment, recordings_of};
+use crate::library::{Moment, recordings_of, seconds_long};
 use crate::mapper::Mapper;
 use crate::overlay::{LEVEL, Overlay, SESSION, run_file, save_ended, write_comparison, write_level};
 use crate::progress::{Progress, Spot};
@@ -25,6 +25,7 @@ use crate::timeline::FRAMES_PER_SECOND;
 use crate::timeline::SlowSpots;
 use crate::timer::{self, Place, clock};
 
+const TELL_EVERY: u64 = 300;
 const RETRY: Duration = Duration::from_secs(3);
 const LARGEST_PLACE: u64 = 4096;
 const CLOCK_SEARCH: u64 = 30;
@@ -40,6 +41,7 @@ const USAGE: &str = r#"Usage:
   "Ninji Tracker.exe" study <ffmpeg.exe> <recording.mkv or .mp4> <overlay folder>
   "Ninji Tracker.exe" replay <ffmpeg.exe> <recording.mkv or .mp4> <folder> [level.bin]
   "Ninji Tracker.exe" find <ffmpeg.exe> <recordings folder> <ended at,minutes behind UTC,time,1 if finished> <folder> [level.bin] [run.bin]
+  "Ninji Tracker.exe" scan <ffmpeg.exe> <recording.mkv or .mp4> <folder> [level.bin]
   "Ninji Tracker.exe" check <ffmpeg.exe> <recording.mkv or .mp4> [game area]"#;
 
 fn check(ffmpeg: &Path, path: PathBuf, area: Option<Area>) -> Result<(), Box<dyn Error>> {
@@ -57,6 +59,37 @@ fn check(ffmpeg: &Path, path: PathBuf, area: Option<Area>) -> Result<(), Box<dyn
         }
     }
     println!("{} frames in {:.1} s", watcher.frame(), started.elapsed().as_secs_f32());
+    Ok(())
+}
+
+fn scan(ffmpeg: &Path, video: PathBuf, output: &Path, map: Option<Level>) -> Result<(), Box<dyn Error>> {
+    let mut told = io::stdout();
+    writeln!(told, "{}", Scanned::length(seconds_long(ffmpeg, &video).unwrap_or(0)))?;
+    let Some(place) = first_clock(Follower::start_steady(ffmpeg, &video, None)?) else {
+        return Err("No Ninji clock was found".into());
+    };
+    let mut follower = Follower::start_steady(ffmpeg, &video, None)?;
+    let (mut watcher, mut frame) = (Watcher::knowing(Some(place)), Frame::default());
+    let mut progress = Progress::new(map.unwrap_or_default());
+    let mut kept = 0;
+    while follower.next_frame(&mut frame) {
+        let ending = watcher.feed(&frame.gray);
+        let second = u32::try_from(watcher.frame() / u64::from(FRAMES_PER_SECOND))?;
+        if let Some(ending) = ending {
+            let ran = progress.ran(ending.time);
+            let reached = progress.end(false);
+            let is_saved = ran.is_some_and(|run| save_ended(output, kept + 1, &run).is_ok());
+            kept += u32::from(is_saved);
+            writeln!(told, "{}", Scanned::found(second, is_saved.then_some(kept), &Message::ended(ending, reached)))?;
+        }
+        if let (Some(place), Some(time), 0) = (watcher.place(), watcher.running(), watcher.frame() % 2) {
+            progress.follow(&frame.gray, &frame.color, place, time);
+        }
+        if watcher.frame().is_multiple_of(TELL_EVERY) {
+            writeln!(told, "{}", Scanned::reached(second))?;
+        }
+    }
+    writeln!(told, "{}", Scanned::reached(u32::try_from(watcher.frame() / u64::from(FRAMES_PER_SECOND))?))?;
     Ok(())
 }
 
@@ -463,7 +496,7 @@ fn live(ffmpeg: &Path, camera: &str, output: &Path, area: Option<Area>) -> Resul
     }
 }
 
-const MODES: [&str; 5] = ["live", "study", "replay", "find", "check"];
+const MODES: [&str; 6] = ["live", "study", "replay", "find", "scan", "check"];
 
 pub fn is_asked_for(mode: &OsStr) -> bool {
     MODES.iter().any(|&known| known == mode)
@@ -474,6 +507,8 @@ pub fn run(mode: &OsStr, rest: &[PathBuf]) -> Result<(), Box<dyn Error>> {
     match (mode.to_str(), rest) {
         (Some("check"), [ffmpeg, recording]) => check(ffmpeg, recording.clone(), None),
         (Some("check"), [ffmpeg, recording, chosen]) => check(ffmpeg, recording.clone(), Some(area(chosen)?)),
+        (Some("scan"), [ffmpeg, video, output]) => scan(ffmpeg, video.clone(), output, None),
+        (Some("scan"), [ffmpeg, video, output, map]) => scan(ffmpeg, video.clone(), output, Level::load(map)),
         (Some("study"), [ffmpeg, video, output]) => study(ffmpeg, video.clone(), output),
         (Some("replay"), [ffmpeg, video, output]) => read_replay(ffmpeg, video, output, None),
         (Some("replay"), [ffmpeg, video, output, map]) => read_replay(ffmpeg, video, output, Level::load(map)),

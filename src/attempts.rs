@@ -17,6 +17,12 @@ pub enum Outcome {
     Finished,
 }
 
+impl Outcome {
+    pub fn counts(self, time: u32, shortest: u32) -> bool {
+        self == Self::Finished || time >= shortest
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ending {
     pub outcome: Outcome,

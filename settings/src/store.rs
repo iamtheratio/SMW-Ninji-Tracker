@@ -7,6 +7,7 @@ use ninji_tracker::library::Moment;
 use ninji_tracker::timer::clock;
 use rusqlite::{Connection, Result, Row, params};
 
+use crate::matching::Known;
 use crate::registry;
 
 const TABLES: &str = "
@@ -28,11 +29,15 @@ const TABLES: &str = "
     );";
 const BESTS: &str = "
     SELECT min(part_one), min(CASE WHEN finished THEN time - part_one END), min(CASE WHEN finished THEN time END)
-    FROM attempts WHERE removed = 0";
+    FROM attempts WHERE removed = 0 AND coalesce(ended_at, 0) >= ?1";
 const ATTEMPTS: &str = "
-    SELECT id, session, coalesce(strftime('%Y-%m-%d %H:%M:%S', ended_at - minutes_behind_utc * 60, 'unixepoch'), day), finished, time,
+    SELECT id, nullif(session, 0), coalesce(strftime('%Y-%m-%d %H:%M:%S', ended_at - minutes_behind_utc * 60, 'unixepoch'), day), finished, time,
         section, screen, source, ended_at, minutes_behind_utc, part_one
-    FROM attempts WHERE removed = 0 ORDER BY id";
+    FROM attempts WHERE removed = 0 ORDER BY coalesce(ended_at, 0), id";
+const KNOWN: &str = "
+    SELECT id, finished, time, part_one, ended_at, removed FROM attempts WHERE ended_at IS NOT NULL ORDER BY ended_at, id";
+const BEHIND_UTC: &str = "SELECT (?1 - strftime('%s', ?1, 'unixepoch', 'localtime')) / 60";
+const FROM_RECORDINGS: i64 = 0;
 
 pub const COLUMNS: [&str; 11] =
     ["Attempt", "Session", "Date", "Result", "P1", "P2", "Timer", "Frames", "Section", "Screen", "Played On"];
@@ -40,7 +45,7 @@ pub const COLUMNS: [&str; 11] =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempt {
     pub id: i64,
-    pub session: i64,
+    pub session: Option<i64>,
     pub date: Option<String>,
     pub outcome: Outcome,
     pub time: Option<u32>,
@@ -66,6 +71,10 @@ pub enum Format {
 
 pub const MISSED: &str = "--";
 
+pub fn shown(time: Option<u32>) -> String {
+    time.map_or_else(|| MISSED.to_owned(), clock)
+}
+
 pub const fn result(outcome: Outcome) -> &'static str {
     match outcome {
         Outcome::Failed => "Death or Reset",
@@ -86,6 +95,19 @@ fn read(row: &Row) -> Result<Attempt> {
     let ended = ended_at.map(|unix| Moment { unix, minutes_behind_utc });
     let part_one = row.get(10)?;
     Ok(Attempt { id, session, date, outcome, time, part_one, reached, source, ended })
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Recorded {
+    pub ended: Ended,
+    pub ended_at: Option<i64>,
+    pub untimed: Option<i64>,
+}
+
+fn read_known(row: &Row) -> Result<Known> {
+    let outcome = if row.get(1)? { Outcome::Finished } else { Outcome::Failed };
+    let (id, time, part_one) = (row.get(0)?, row.get(2)?, row.get(3)?);
+    Ok(Known { id, outcome, time, part_one, unix: row.get(4)?, removed: row.get(5)? })
 }
 
 pub struct Store {
@@ -142,14 +164,53 @@ impl Store {
         Ok(())
     }
 
+    fn behind_utc_at(&self, unix: i64) -> i32 {
+        self.connection.query_row(BEHIND_UTC, [unix], |row| row.get(0)).unwrap_or(self.minutes_behind_utc)
+    }
+
+    pub fn to_utc(&self, local: i64) -> i64 {
+        local + i64::from(self.behind_utc_at(local + i64::from(self.minutes_behind_utc) * 60)) * 60
+    }
+
+    pub fn known(&self) -> Result<Vec<Known>> {
+        self.connection.prepare(KNOWN)?.query_map([], read_known)?.collect()
+    }
+
     pub fn add(&self, ended: Ended, ended_at: Option<i64>, source: Option<&str>) -> Result<i64> {
+        self.insert(self.session, ended, ended_at, self.minutes_behind_utc, source)
+    }
+
+    pub fn add_recorded(&self, attempts: impl Iterator<Item = Recorded>) -> Result<Vec<i64>> {
+        let all_or_none = self.connection.unchecked_transaction()?;
+        self.connection.execute("INSERT OR IGNORE INTO sessions (id) VALUES (?1)", [FROM_RECORDINGS])?;
+        let added = attempts.map(|recorded| self.add_or_fill(recorded)).collect::<Result<_>>()?;
+        all_or_none.commit()?;
+        Ok(added)
+    }
+
+    fn add_or_fill(&self, recorded: Recorded) -> Result<i64> {
+        let Recorded { ended, ended_at, untimed } = recorded;
+        let behind_utc = ended_at.map_or(self.minutes_behind_utc, |at| self.behind_utc_at(at));
+        let Some(attempt) = untimed else {
+            return self.insert(FROM_RECORDINGS, ended, ended_at, behind_utc, Some("Recording"));
+        };
+        let (section, screen) = ended.reached.map(|reached| (reached.section, reached.screen)).unzip();
+        self.connection.execute(
+            "UPDATE attempts SET time = ?2, part_one = ?3, section = ?4, screen = ?5, ended_at = ?6, minutes_behind_utc = ?7
+             WHERE id = ?1",
+            params![attempt, ended.time, ended.part_one, section, screen, ended_at, behind_utc],
+        )?;
+        Ok(attempt)
+    }
+
+    fn insert(&self, session: i64, ended: Ended, ended_at: Option<i64>, behind_utc: i32, source: Option<&str>) -> Result<i64> {
         let Ended { outcome, time, part_one, reached } = ended;
         let finished = outcome == Outcome::Finished;
         let (section, screen) = reached.map(|reached| (reached.section, reached.screen)).unzip();
         self.connection.execute(
             "INSERT INTO attempts (session, ended_at, minutes_behind_utc, finished, time, section, screen, part_one, source)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![self.session, ended_at, self.minutes_behind_utc, finished, time, section, screen, part_one, source],
+            params![session, ended_at, behind_utc, finished, time, section, screen, part_one, source],
         )?;
         Ok(self.connection.last_insert_rowid())
     }
@@ -176,8 +237,8 @@ impl Store {
         Ok(())
     }
 
-    pub fn bests(&self) -> Result<Bests> {
-        self.connection.query_row(BESTS, [], |row| Ok([row.get(0)?, row.get(1)?, None, row.get(2)?]))
+    pub fn bests(&self, since: i64) -> Result<Bests> {
+        self.connection.query_row(BESTS, [since], |row| Ok([row.get(0)?, row.get(1)?, None, row.get(2)?]))
     }
 
     pub fn attempts(&self) -> Result<Vec<Attempt>> {
@@ -194,7 +255,7 @@ fn row(attempt: &Attempt, empty: &str, missed: &str) -> [String; 11] {
     let part = |time: Option<u32>| time.map_or_else(|| missed.to_owned(), clock);
     [
         attempt.id.to_string(),
-        attempt.session.to_string(),
+        or_empty(attempt.session.map(|session| session.to_string())),
         or_empty(attempt.date.clone()),
         result(attempt.outcome).to_owned(),
         part(attempt.part_one),
@@ -268,11 +329,44 @@ mod tests {
         let reached = Some(Reached { section: 1, screen: 6 });
         store.add(Ended { reached, ..ended(Outcome::Failed, 104, None) }, Some(1_798_300_000), Some("Snes9x")).unwrap();
         let attempts = store.attempts().unwrap();
-        assert_eq!(attempts.iter().map(|attempt| attempt.session).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(attempts.iter().map(|attempt| attempt.session).collect::<Vec<_>>(), [Some(1), Some(2)]);
         assert_eq!((attempts[0].date.clone(), attempts[0].time), (None, Some(2986)));
         assert_eq!(attempts[1].date.as_deref(), Some("2026-12-26 10:46:40"));
         assert_eq!((attempts[0].source.clone(), attempts[1].source.as_deref()), (None, Some("Snes9x")));
         assert_eq!((attempts[0].reached, attempts[1].reached), (None, Some(Reached { section: 1, screen: 6 })));
+    }
+
+    #[test]
+    fn recorded_attempts_stay_out_of_the_live_session() {
+        let store = store();
+        store.add(ended(Outcome::Finished, 2966, Some(1370)), Some(1_798_300_000), None).unwrap();
+        let recorded = Recorded { ended: ended(Outcome::Finished, 2960, Some(1362)), ended_at: Some(1_798_200_000), untimed: None };
+        assert_eq!(store.add_recorded([recorded].into_iter()).unwrap(), [2]);
+        let attempts = store.attempts().unwrap();
+        assert_eq!(attempts.iter().map(|attempt| (attempt.id, attempt.session)).collect::<Vec<_>>(), [(2, None), (1, Some(1))]);
+        assert_eq!(store.bests(0).unwrap(), [Some(1362), Some(1596), None, Some(2960)]);
+        assert_eq!(store.bests(1_798_250_000).unwrap(), [Some(1370), Some(1596), None, Some(2966)]);
+        assert_eq!(Store::prepare(store.connection, 300).unwrap().session(), 1);
+    }
+
+    #[test]
+    fn a_recording_fills_in_the_time_of_an_attempt_added_by_hand() {
+        let store = store();
+        let by_hand = Ended { outcome: Outcome::Finished, time: None, part_one: None, reached: None };
+        let attempt = store.add(by_hand, Some(1_798_300_000), None).unwrap();
+        let recorded = Recorded { ended: ended(Outcome::Finished, 2960, Some(1362)), ended_at: Some(1_798_299_970), untimed: Some(attempt) };
+        assert_eq!(store.add_recorded([recorded].into_iter()).unwrap(), [attempt]);
+        store.set_removed(attempt, true).unwrap();
+        let known = store.known().unwrap();
+        assert_eq!((known.len(), known[0].time, known[0].unix, known[0].removed), (1, Some(2960), 1_798_299_970, true));
+    }
+
+    #[test]
+    fn local_times_use_the_clock_of_their_own_date() {
+        let store = store();
+        for unix in [1_783_728_000, 1_798_300_000] {
+            assert_eq!(store.to_utc(unix - i64::from(store.behind_utc_at(unix)) * 60), unix);
+        }
     }
 
     #[test]
@@ -300,15 +394,16 @@ mod tests {
     #[test]
     fn finds_the_best_part_times_and_the_best_run() {
         let store = store();
-        assert_eq!(store.bests().unwrap(), [None; 4]);
+        assert_eq!(store.bests(0).unwrap(), [None; 4]);
         store.add(ended(Outcome::Finished, 2900, None), None, None).unwrap();
-        assert_eq!(store.bests().unwrap(), [None, None, None, Some(2900)]);
+        assert_eq!(store.bests(0).unwrap(), [None, None, None, Some(2900)]);
         store.add(ended(Outcome::Finished, 3374, Some(1386)), None, None).unwrap();
         store.add(ended(Outcome::Finished, 3154, Some(1370)), None, None).unwrap();
         store.add(ended(Outcome::Failed, 1500, Some(1300)), None, None).unwrap();
-        assert_eq!(store.bests().unwrap(), [Some(1300), Some(1784), None, Some(2900)]);
+        assert_eq!(store.bests(0).unwrap(), [Some(1300), Some(1784), None, Some(2900)]);
+        assert_eq!(store.bests(1).unwrap(), [None; 4]);
         store.set_removed(4, true).unwrap();
-        assert_eq!(store.bests().unwrap(), [Some(1370), Some(1784), None, Some(2900)]);
+        assert_eq!(store.bests(0).unwrap(), [Some(1370), Some(1784), None, Some(2900)]);
     }
 
     #[test]
@@ -326,7 +421,7 @@ mod tests {
         let reached = Some(Reached { section: 2, screen: 9 });
         let attempt = Attempt {
             id: 7,
-            session: 2,
+            session: Some(2),
             date: None,
             outcome: Outcome::Finished,
             time: Some(2986),

@@ -5,7 +5,7 @@ use ninji_tracker::look::BESTS;
 use ninji_tracker::timer::clock;
 
 use crate::overlay::GOLD;
-use crate::store::Attempt;
+use crate::store::{Attempt, shown};
 use crate::theme::{ACCENT, CONTROL_LIT, INK, QUIET, SUNKEN, display, duration, main_button, section, title};
 use crate::words::{fill, say};
 use crate::{Page, Window};
@@ -96,7 +96,7 @@ impl Window {
         let (bests, golden) = (self.bests(), self.records.golden());
         egui::Grid::new("stats").spacing([36.0, 16.0]).show(ui, |ui| {
             for (index, label) in BESTS.into_iter().enumerate() {
-                let time = bests[index].map_or_else(|| "--".to_owned(), clock);
+                let time = shown(bests[index]);
                 stat(ui, say(label), &time, if golden[index] { GOLD } else { INK });
             }
             ui.end_row();
@@ -109,7 +109,7 @@ impl Window {
 
         section(ui, say("Attempts by Time"));
         let session = self.session();
-        brick_chart(ui, &columns(self.attempts.iter().filter(|attempt| Some(attempt.session) == session)));
+        brick_chart(ui, &columns(self.attempts.iter().filter(|attempt| attempt.session == session)));
         ui.horizontal(|ui| {
             key(ui, FAILED, say("Death or Reset"));
             key(ui, ACCENT, say("Finish"));

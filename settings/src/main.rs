@@ -1,10 +1,13 @@
 #![windows_subsystem = "windows"]
 
 mod area;
+mod best_times;
 mod compare;
 mod history;
+mod import;
 mod live;
 mod map;
+mod matching;
 mod overlay;
 mod review;
 mod runs;
@@ -29,8 +32,8 @@ use area::Picker;
 use compare::{KnownLevel, Study};
 use eframe::egui::{self, Frame, RichText, TextureHandle, Ui};
 use history::Filter;
-use ninji_tracker::attempts::Outcome;
-use ninji_tracker::bests::{self, Bests, Records};
+use import::Import;
+use ninji_tracker::bests::{self, Bests, GameBests, Origin, Records};
 use ninji_tracker::config::{Against, Config, find_ffmpeg};
 use ninji_tracker::control::{Command, Ended, Message, Report, Status};
 use ninji_tracker::emulator::{can_capture, emulators, played_on};
@@ -42,8 +45,8 @@ use ninji_tracker::reader;
 use ninji_tracker::recording::{background, cameras};
 use ninji_tracker::tally::{Counts, Tally};
 use ninji_tracker::timeline::{SlowSpot, SlowSpots};
-use ninji_tracker::timer::clock;
 use review::Review;
+use runs::Fitting;
 use setup::Step;
 use store::{Attempt, Store};
 use theme::{INK, QUIET, SIDEBAR, SURFACE, display, page_link, title};
@@ -53,6 +56,7 @@ use words::{failure, say, speak};
 
 const RETRY: Duration = Duration::from_secs(3);
 const CAMERAS_AGE: Duration = Duration::from_secs(5);
+const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const UNSAVED: &str = "Your settings could not be saved";
 const READING_WIDTH: f32 = 860.0;
 const PREVIEW_SHARE: f32 = 0.54;
@@ -97,13 +101,17 @@ struct Window {
     shared_bests: Option<(Bests, [bool; 4])>,
     records: Records,
     typed_bests: [String; 4],
+    later_bests: Bests,
+    game_seen: Option<GameBests>,
     filter: Filter,
     removed: Option<Attempt>,
     removing: Option<Attempt>,
+    import: Option<Import>,
     study: Option<Study>,
     watch: Watch,
     level: Option<KnownLevel>,
     runs: Vec<(i64, u32)>,
+    fitting: Fitting,
     compared: Option<Option<i64>>,
     worst: Option<SlowSpot>,
     slow: SlowSpots,
@@ -127,6 +135,7 @@ struct Window {
     step: usize,
     problem: Option<String>,
     confirming: bool,
+    is_new_level: bool,
     copied_at: Option<Instant>,
 }
 
@@ -137,7 +146,6 @@ impl Window {
         let mut config = loaded.as_ref().cloned().unwrap_or_default();
         let is_set_up = config.set_up;
         speak(*config.language.get_or_insert_with(|| if is_set_up { Language::English } else { words::of_windows() }));
-        let typed_bests = config.bests.map(|best| best.map(clock).unwrap_or_default());
         let mut window = Self {
             page: Page::Live,
             program: program.to_path_buf(),
@@ -158,14 +166,18 @@ impl Window {
             tracked_bests: [None; 4],
             shared_bests: None,
             records: Records::default(),
-            typed_bests,
+            typed_bests: Default::default(),
+            later_bests: [None; 4],
+            game_seen: None,
             filter: Filter::default(),
             removed: None,
             removing: None,
+            import: None,
             study: None,
             watch: Watch::default(),
             level: None,
             runs: Vec::new(),
+            fitting: Fitting::default(),
             compared: None,
             worst: None,
             slow: SlowSpots::default(),
@@ -191,6 +203,7 @@ impl Window {
                 failure("Your settings could not be read, so changes won't be saved. Open the app again. {}", &error)
             }),
             confirming: false,
+            is_new_level: false,
             copied_at: None,
         };
         window.level = KnownLevel::load(&window.folder, context);
@@ -204,6 +217,7 @@ impl Window {
         window.counts = Tally::load(&window.folder.join(SESSION)).unwrap_or_default().counts();
         window.viewable = saved_runs(&window.folder).into_iter().collect();
         window.find_runs();
+        window.settle_bests();
         window.load_icons(context);
         window
     }
@@ -230,19 +244,12 @@ impl Window {
             Some(Err(error)) => self.problem = Some(failure("Your attempts could not be read: {}", &error)),
             None => {}
         }
-        match self.store.as_ref().map(Store::bests) {
+        match self.store.as_ref().map(|store| store.bests(self.config.bests_since)) {
             Some(Ok(bests)) => self.tracked_bests = bests,
             Some(Err(error)) => self.problem = Some(failure("Your best times could not be read: {}", &error)),
             None => {}
         }
-    }
-
-    pub fn bests(&self) -> Bests {
-        self.records.shown(self.known_bests())
-    }
-
-    fn known_bests(&self) -> Bests {
-        bests::known(self.config.game_bests, self.tracked_bests, self.config.bests)
+        self.load_later_bests();
     }
 
     fn share_bests(&mut self) {
@@ -259,7 +266,7 @@ impl Window {
     }
 
     fn record(&mut self, ended: Ended, at: SystemTime) {
-        let finish = ended.time.filter(|_| ended.outcome == Outcome::Finished);
+        let finish = ended.finish();
         let beaten = self.records.ended(ended.part_one, finish, self.known_bests());
         self.config.game_bests = self.config.game_bests.map(|times| bests::absorb(times, beaten));
         let added = self.store.as_ref().map(|store| store.add(ended, unix_seconds(at), Some(played_on(&self.config.camera))));
@@ -331,8 +338,15 @@ impl Window {
                 Message::Regenerated(is_same_level) => self.use_regenerated_map(is_same_level, context),
                 Message::Split(part_one) => self.records.split(part_one, self.known_bests()),
                 Message::Bests(times) => {
+                    self.game_seen = Some(times);
+                    if self.config.old_game_bests == Some(times) {
+                        continue;
+                    }
+                    self.config.old_game_bests = None;
                     if self.config.game_bests != Some(times) {
-                        self.records.game_shows(times);
+                        if self.config.bests_from == Some(Origin::Game) {
+                            self.records.game_shows(times);
+                        }
                         self.config.game_bests = Some(times);
                     }
                 }
@@ -430,6 +444,7 @@ impl Window {
             }
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.label(RichText::new(VERSION).small().color(QUIET));
             let needed = match self.report.map(|report| report.status) {
                 _ if self.ffmpeg.is_none() => say("FFmpeg Is Missing").to_owned(),
                 Some(status @ (Status::WaitingForCamera | Status::LookingForTimer)) => say(status.text()).to_owned(),

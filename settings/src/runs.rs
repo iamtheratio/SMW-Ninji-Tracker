@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::thread;
+
 use eframe::egui::{self, Ui};
 use ninji_tracker::attempts::Outcome;
 use ninji_tracker::config::Against;
@@ -16,8 +20,61 @@ use crate::words::{failure, fill, say};
 const KEPT_MAP: &str =
     "Your finish didn't match this map, so the map wasn't changed. Press Start New Level on the Compare page to start over.";
 
+const READERS: usize = 8;
+
+enum Fit {
+    Same(u32),
+    Other,
+    Unclear,
+}
+
+#[derive(Default)]
+pub struct Fitting {
+    level: Option<u64>,
+    fits: HashMap<i64, Fit>,
+}
+
+impl Fitting {
+    fn learn(&mut self, folder: &Path, recorded: &Level, finishes: &[i64]) {
+        let key = Some(recorded.key());
+        if self.level != key {
+            *self = Self { level: key, ..Self::default() };
+        }
+        let unread: Vec<i64> = finishes.iter().copied().filter(|attempt| !self.fits.contains_key(attempt)).collect();
+        let read = |&attempt: &i64| {
+            let fit = match Level::load(&run_file(folder, attempt)).filter(Level::is_whole_run) {
+                Some(run) if recorded.is_same_level(&run) => Fit::Same(run.total),
+                Some(_) => Fit::Other,
+                None => Fit::Unclear,
+            };
+            (attempt, fit)
+        };
+        let part = unread.len().div_ceil(READERS).max(1);
+        thread::scope(|scope| {
+            let start = |part| scope.spawn(move || <[i64]>::iter(part).map(read).collect::<Vec<_>>());
+            let readers: Vec<_> = unread.chunks(part).map(start).collect();
+            self.fits.extend(readers.into_iter().flat_map(|reader| reader.join().unwrap_or_default()));
+        });
+    }
+
+    fn forget(&mut self, attempt: i64) {
+        self.fits.remove(&attempt);
+    }
+
+    fn total(&self, attempt: i64) -> Option<u32> {
+        match self.fits.get(&attempt)? {
+            Fit::Same(total) => Some(*total),
+            Fit::Other | Fit::Unclear => None,
+        }
+    }
+
+    pub fn is_from_another_level(&self, attempt: i64) -> bool {
+        matches!(self.fits.get(&attempt), Some(Fit::Other))
+    }
+}
+
 fn fastest(runs: &[(i64, u32)]) -> Option<i64> {
-    runs.iter().min_by_key(|&&(attempt, time)| (time, -attempt)).map(|&(attempt, _)| attempt)
+    runs.iter().rev().min_by_key(|&&(_, time)| time).map(|&(attempt, _)| attempt)
 }
 
 fn holds_best(runs: &[(i64, u32)], best: Option<u32>) -> bool {
@@ -46,12 +103,11 @@ impl Window {
             self.worst = None;
             return;
         };
-        let finished = self.attempts.iter().filter(|attempt| attempt.outcome == Outcome::Finished);
-        let saved = finished.filter_map(|attempt| {
-            let run = Level::load(&run_file(&self.folder, attempt.id))?;
-            (run.is_whole_run() && known.recorded.is_same_level(&run)).then_some((attempt.id, run.total))
-        });
-        self.runs = saved.collect();
+        let is_saved = |attempt: &&Attempt| attempt.outcome == Outcome::Finished && self.viewable.contains(&attempt.id);
+        let finishes: Vec<i64> = self.attempts.iter().filter(is_saved).map(|attempt| attempt.id).collect();
+        self.fitting.learn(&self.folder, &known.recorded, &finishes);
+        let total = |&attempt: &i64| self.fitting.total(attempt).map(|total| (attempt, total));
+        self.runs = finishes.iter().filter_map(total).collect();
         self.find_worst();
     }
 
@@ -62,14 +118,19 @@ impl Window {
 
     pub fn keep_run(&mut self, attempt: i64, is_finish: bool) {
         let Some(number) = self.kept.take() else { return };
-        match keep_ended(&self.folder, number, attempt) {
+        self.keep_path(&self.folder.clone(), number, attempt);
+        if is_finish {
+            self.find_runs();
+        }
+    }
+
+    pub fn keep_path(&mut self, from: &Path, number: u32, attempt: i64) {
+        match keep_ended(from, &self.folder, number, attempt) {
             Ok(()) => {
+                self.fitting.forget(attempt);
                 self.viewable.insert(attempt);
             }
             Err(error) => self.problem = Some(failure("That run could not be saved: {}", &error)),
-        }
-        if is_finish {
-            self.find_runs();
         }
     }
 
@@ -77,6 +138,7 @@ impl Window {
         if let Err(error) = save_run(&self.folder, attempt, run) {
             self.problem = Some(failure("That run could not be saved for comparing: {}", &error));
         } else {
+            self.fitting.forget(attempt);
             self.viewable.insert(attempt);
         }
         self.find_runs();
@@ -190,5 +252,6 @@ mod tests {
         assert_eq!(choose(Against::Attempt(4), true, &runs, Some(2972)), Some(4));
         assert_eq!(choose(Against::Attempt(5), true, &runs, Some(2972)), Some(12));
         assert_eq!(choose(Against::LatestBest, true, &[], Some(2972)), None);
+        assert_eq!(choose(Against::LatestBest, true, &[(30, 2986), (12, 2986)], None), Some(12));
     }
 }

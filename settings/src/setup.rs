@@ -133,6 +133,7 @@ impl Window {
             }
             ui.label(say("Seconds"));
         });
+        self.personal_bests(ui);
         self.recordings_source(ui, say("Recordings"));
     }
 

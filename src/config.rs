@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use crate::area::Area;
 use crate::attempts::Outcome;
-use crate::bests::{self, Bests, GameBests};
-use crate::files::{read_or_set_aside, replace};
+use crate::bests::{self, Bests, GameBests, Origin};
+use crate::files::{numbers, read_or_set_aside, replace};
 use crate::language::Language;
 use crate::look::Look;
 
@@ -86,6 +86,10 @@ pub struct Config {
     pub against: Against,
     pub bests: Bests,
     pub game_bests: Option<GameBests>,
+    pub bests_from: Option<Origin>,
+    pub bests_since: i64,
+    pub typed_at: [i64; 4],
+    pub old_game_bests: Option<GameBests>,
     pub look: Look,
     pub shortest_attempt: u32,
     pub playback_speed: u32,
@@ -118,6 +122,10 @@ impl Default for Config {
             against: Against::default(),
             bests: [None; 4],
             game_bests: None,
+            bests_from: None,
+            bests_since: 0,
+            typed_at: [0; 4],
+            old_game_bests: None,
             look: Look::default(),
             shortest_attempt: 200,
             playback_speed: 100,
@@ -142,6 +150,10 @@ impl Config {
                 "camera" => config.camera = value.to_owned(),
                 "game-area" => config.area = Area::parse(value),
                 "game-bests" => config.game_bests = bests::parse(value),
+                "pb-from" => config.bests_from = Origin::from_code(value),
+                "pb-since" => config.bests_since = value.parse().unwrap_or_default(),
+                "typed-at" => config.typed_at = numbers(value).unwrap_or_default(),
+                "old-game-bests" => config.old_game_bests = bests::parse(value),
                 "compare" => config.against = Against::read(value),
                 "shortest-attempt" => {
                     config.shortest_attempt = value.parse().unwrap_or(config.shortest_attempt).min(LONGEST_IGNORED);
@@ -204,6 +216,18 @@ impl Config {
         }
         if let Some(times) = self.game_bests {
             text += &format!("game-bests={}\n", bests::write(times));
+        }
+        if let Some(origin) = self.bests_from {
+            text += &format!("pb-from={}\n", origin.code());
+        }
+        if self.bests_since != 0 {
+            text += &format!("pb-since={}\n", self.bests_since);
+        }
+        if self.typed_at != [0; 4] {
+            text += &format!("typed-at={}\n", self.typed_at.map(|attempt| attempt.to_string()).join(","));
+        }
+        if let Some(times) = self.old_game_bests {
+            text += &format!("old-game-bests={}\n", bests::write(times));
         }
         for (name, best) in BEST_NAMES.iter().zip(self.bests) {
             if let Some(time) = best {
