@@ -1,6 +1,6 @@
 [package]
 name = "smw-ninji-tracker"
-version = "0.4.6"
+version = "0.5.0"
 edition = "2024"
 description = "Counts Super Mario World Ninji runs live from your game video"
 publish = false

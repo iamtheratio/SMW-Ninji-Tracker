@@ -1,6 +1,6 @@
 [package]
 name = "ninji-settings"
-version = "0.4.6"
+version = "0.5.0"
 edition = "2024"
 description = "App window for SMW Ninji Tracker"
 publish = false
