@@ -26,7 +26,7 @@ pub const FFMPEG_STEPS: [&str; 3] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    Language,
+    Language { with_level: bool },
     Ffmpeg,
     GameVideo,
     Comparison,
@@ -34,8 +34,9 @@ pub enum Step {
 }
 
 impl Step {
-    pub fn needed(has_ffmpeg: bool) -> Vec<Self> {
-        let all = [Self::Language, Self::Ffmpeg, Self::GameVideo, Self::Comparison, Self::Recordings];
+    pub fn needed(is_new: bool, has_ffmpeg: bool) -> Vec<Self> {
+        let first = Self::Language { with_level: is_new };
+        let all = [first, Self::Ffmpeg, Self::GameVideo, Self::Comparison, Self::Recordings];
         all.into_iter().filter(|&step| step != Self::Ffmpeg || !has_ffmpeg).collect()
     }
 }
@@ -49,9 +50,16 @@ impl Window {
             scrolling(ui, |ui| {
                 title_with(ui, say("Set Up Ninji Tracker"), &fill("Step {} of {}", &[&(self.step + 1), &self.steps.len()]));
                 match self.steps[self.step] {
-                    Step::Language => {
+                    Step::Language { with_level } => {
                         self.choose_language(ui);
-                        note(ui, say("You can change this in Settings at any time."));
+                        if with_level {
+                            step(ui, say("Current Ninji Level"), "");
+                            self.choose_first_level(ui);
+                            ui.add_space(22.0);
+                            note(ui, say("You can change these in Settings at any time."));
+                        } else {
+                            note(ui, say("You can change this in Settings at any time."));
+                        }
                     }
                     Step::Ffmpeg => self.ffmpeg_source(ui),
                     Step::GameVideo => self.setup_video(ui),
@@ -99,7 +107,7 @@ impl Window {
             Step::Ffmpeg => self.ffmpeg.is_some(),
             Step::GameVideo => self.sees_game(),
             Step::Comparison => self.config.against != Against::Recording || self.config.personal_best.is_some(),
-            Step::Language | Step::Recordings => true,
+            Step::Language { .. } | Step::Recordings => true,
         };
         ui.horizontal(|ui| {
             if self.step > 0 && ui.button(say("Back")).clicked() {
@@ -240,9 +248,11 @@ mod tests {
     use super::Step;
 
     #[test]
-    fn ffmpeg_is_only_asked_for_when_missing() {
+    fn level_and_ffmpeg_are_only_asked_for_when_missing() {
         let rest = [Step::GameVideo, Step::Comparison, Step::Recordings];
-        assert_eq!(Step::needed(true), [&[Step::Language], &rest[..]].concat());
-        assert_eq!(Step::needed(false), [&[Step::Language, Step::Ffmpeg], &rest[..]].concat());
+        let first = |with_level| Step::Language { with_level };
+        assert_eq!(Step::needed(false, true), [&[first(false)], &rest[..]].concat());
+        assert_eq!(Step::needed(false, false), [&[first(false), Step::Ffmpeg], &rest[..]].concat());
+        assert_eq!(Step::needed(true, true), [&[first(true)], &rest[..]].concat());
     }
 }

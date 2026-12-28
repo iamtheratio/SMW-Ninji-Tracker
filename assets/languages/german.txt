@@ -22,6 +22,9 @@ Sprache
 You can change this in Settings at any time.
 Du kannst das jederzeit in den Einstellungen ändern.
 
+You can change these in Settings at any time.
+Du kannst beides jederzeit in den Einstellungen ändern.
+
 FFmpeg Is Missing
 FFmpeg fehlt
 
@@ -376,6 +379,9 @@ Nachtragen
 Attempt {} was removed.
 Versuch {} wurde entfernt.
 
+{} attempts were removed.
+{} Versuche wurden entfernt.
+
 No attempts here yet.
 Hier gibt es noch keine Versuche.
 
@@ -439,11 +445,20 @@ Der Weg dieses Runs wurde nicht auf der aktuellen Karte gespeichert.
 Remove Attempt {}?
 Versuch {} entfernen?
 
+Remove {} Attempts?
+{} Versuche entfernen?
+
+Remove All Shown
+Alle angezeigten entfernen
+
+Current Ninji Level
+Aktuelles Ninji-Level
+
 It will no longer count in your numbers.
 Er zählt dann nicht mehr in deinen Zahlen.
 
-That attempt could not be changed: {}
-Dieser Versuch konnte nicht geändert werden: {}
+Your attempts could not be changed: {}
+Deine Versuche konnten nicht geändert werden: {}
 
 The export could not be saved: {}
 Der Export konnte nicht gespeichert werden: {}

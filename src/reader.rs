@@ -320,16 +320,17 @@ impl<'a> Session<'a> {
         self.is_saved = self.tally.save(&self.save_file).is_ok();
     }
 
-    fn obey(&mut self, command: Command) {
+    fn obey(&mut self, command: Command) -> bool {
         match command {
             Command::Compare(run) => self.compare(run),
             Command::Regenerate(wanted) if self.has_map => self.mapper = wanted.then(|| Mapper::start(self.place)),
             Command::Regenerate(_) => {}
             _ => {
                 command.apply(&mut self.tally);
-                self.save();
+                return true;
             }
         }
+        false
     }
 
     fn compare(&mut self, run: Option<i64>) {
@@ -409,21 +410,28 @@ impl<'a> Session<'a> {
         loop {
             self.report(Status::WaitingForCamera)?;
             match self.commands.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(command) => self.obey(command),
+                Ok(command) => {
+                    self.obey_all(Some(command));
+                }
                 Err(RecvTimeoutError::Timeout) => return Ok(Ended::Source),
                 Err(RecvTimeoutError::Disconnected) => return Ok(Ended::Closed),
             }
         }
     }
 
-    fn obey_waiting(&mut self) -> Ended {
-        loop {
+    fn obey_all(&mut self, first: Option<Command>) -> Ended {
+        let mut is_changed = first.is_some_and(|command| self.obey(command));
+        let ended = loop {
             match self.commands.try_recv() {
-                Ok(command) => self.obey(command),
-                Err(TryRecvError::Empty) => return Ended::Source,
-                Err(TryRecvError::Disconnected) => return Ended::Closed,
+                Ok(command) => is_changed |= self.obey(command),
+                Err(TryRecvError::Empty) => break Ended::Source,
+                Err(TryRecvError::Disconnected) => break Ended::Closed,
             }
+        };
+        if is_changed {
+            self.save();
         }
+        ended
     }
 
     fn watch(&mut self) -> Result<Ended, Box<dyn Error>> {
@@ -433,7 +441,7 @@ impl<'a> Session<'a> {
         let (mut bests, mut split) = (Reader::default(), None);
         let mut arrived = Instant::now();
         loop {
-            if self.obey_waiting() == Ended::Closed {
+            if self.obey_all(None) == Ended::Closed {
                 return Ok(Ended::Closed);
             }
             match follower.wait_for_frame(&mut frame, LISTEN) {

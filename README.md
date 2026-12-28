@@ -16,13 +16,15 @@ It works with a console and capture card, or with an emulator. You can use the a
 ### [Download Ninji Tracker](https://github.com/iamtheratio/SMW-Ninji-Tracker/releases/latest)
 
 1. Click the `.exe` file under Assets. Put it in its own folder and open it.
-2. Pick **English** or **Deutsch**.
+2. Pick **English** or **Deutsch**, then set the season and level of the Ninji you're playing.
 3. If the app asks for FFmpeg, press **Download FFmpeg** and unzip it. Then press **Browse** and pick `ffmpeg.exe`. FFmpeg is the free program that reads your video.
 4. Under **Game Video**, pick your capture card or emulator. If the game doesn't fill the picture, drag a box around it.
 5. Under **Compare Against**, pick **Latest PB** or a **Recording** of a full run.
 6. If you record your runs, pick your **Recordings Folder**. Press **Finish Setup** and play.
 
 Using an emulator? Open it before step 4 so it shows in the list.
+
+![Setup: pick your language and the season and level of the Ninji](docs/screenshots/setup-level.png)
 
 ![Setup: pick your game video and drag a box around the game](docs/screenshots/setup-video.png)
 
@@ -67,7 +69,7 @@ See when each attempt ended, and on which screen.
 
 - **Arrows:** race against that finish.
 - **Eye:** see that attempt on the map. If the eye is gray, the tracker has no path saved for it.
-- **Trash can:** remove an attempt.
+- **Trash can:** remove an attempt. The one at the top of the list removes every attempt your filters show. It asks first, and **Undo** works until you change levels or close the app.
 - **Add Missed:** add an attempt the tracker missed.
 - **Import:** add attempts from an MKV or MP4 recording. Attempts already in your list are skipped. Only import recordings of the level you're on, because their times count toward your PBs.
 - **Export:** save your list as text, CSV or JSON.

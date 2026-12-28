@@ -70,6 +70,17 @@ fn level_text(level: LevelName) -> String {
     fill("Season {}, Level {}", &[&season, &number])
 }
 
+fn number_boxes(ui: &mut Ui, season: &mut u32, number: &mut u32) {
+    row(ui, |ui| {
+        for (name, value) in [(say("Season"), season), (say("Level"), number)] {
+            let name = ui.label(RichText::new(name).color(INK));
+            let field = egui::DragValue::new(value).range(1..=99).speed(0.1).custom_formatter(|value, _| format!("{value:02}"));
+            ui.add(field).labelled_by(name.id);
+            ui.add_space(14.0);
+        }
+    });
+}
+
 fn is_next_level(seen: GameBests, before: Option<GameBests>, known: Option<GameBests>) -> bool {
     known == Some(seen) || before.is_some_and(|before| before.iter().zip(seen).any(|(&before, seen)| seen > before))
 }
@@ -104,9 +115,14 @@ impl Window {
                 }
             });
         });
-        if picked != current
-            && let Err(error) = self.change_level(picked.season, picked.number, ui.ctx())
-        {
+        if picked != current {
+            let changed = self.change_level(picked.season, picked.number, ui.ctx());
+            self.show_failed_change(changed);
+        }
+    }
+
+    fn show_failed_change(&mut self, changed: Result<(), Box<dyn Error>>) {
+        if let Err(error) = changed {
             self.problem = Some(failure("The level could not be changed: {}", &error));
         }
     }
@@ -233,8 +249,8 @@ impl Window {
     }
 
     fn begin_level(&mut self, context: &egui::Context) {
-        self.removed = None;
-        self.removing = None;
+        self.removed.clear();
+        self.removing.clear();
         self.confirming = false;
         self.watch = Watch::default();
         self.import = None;
@@ -248,6 +264,17 @@ impl Window {
         self.settle_bests();
         if self.now.level.is_none() {
             self.start_study();
+        }
+    }
+
+    pub fn choose_first_level(&mut self, ui: &mut Ui) {
+        let Some(current) = self.current_level() else { return };
+        let mut typed = current;
+        ui.add_space(4.0);
+        number_boxes(ui, &mut typed.season, &mut typed.number);
+        if typed != current {
+            let changed = self.number_level(current.id, typed.season, typed.number);
+            self.show_failed_change(changed);
         }
     }
 
@@ -270,15 +297,7 @@ impl Window {
         };
         let is_ready = if form.is_new { !is_current } else { earlier.is_none() };
         let answer = ask_with(ui, title, action, is_ready, |ui| {
-            row(ui, |ui| {
-                for (name, value) in [(say("Season"), &mut form.season), (say("Level"), &mut form.number)] {
-                    let name = ui.label(RichText::new(name).color(INK));
-                    let field =
-                        egui::DragValue::new(value).range(1..=99).speed(0.1).custom_formatter(|value, _| format!("{value:02}"));
-                    ui.add(field).labelled_by(name.id);
-                    ui.add_space(14.0);
-                }
-            });
+            number_boxes(ui, &mut form.season, &mut form.number);
         });
         self.level_form = Some(form).filter(|_| answer.is_none());
         if answer != Some(true) {
@@ -289,9 +308,7 @@ impl Window {
         } else {
             self.number_level(current.id, form.season, form.number)
         };
-        if let Err(error) = changed {
-            self.problem = Some(failure("The level could not be changed: {}", &error));
-        }
+        self.show_failed_change(changed);
     }
 
     fn number_level(&mut self, level: i64, season: u32, number: u32) -> Result<(), Box<dyn Error>> {
@@ -305,6 +322,7 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
     use std::time::SystemTime;
 
     use ninji_tracker::attempts::Outcome;
@@ -313,6 +331,8 @@ mod tests {
     use ninji_tracker::overlay::write_level;
 
     use super::*;
+    use crate::setup::Step;
+    use crate::theme::dress;
 
     fn finish(window: &mut Window, time: u32, part_one: u32) {
         let ended = Ended { outcome: Outcome::Finished, time: Some(time), part_one: Some(part_one), reached: None };
@@ -326,11 +346,124 @@ mod tests {
         assert!(is_next_level(slower, Some(here), None) && is_next_level(faster, None, Some(faster)));
     }
 
-    #[test]
-    fn the_whole_app_moves_to_the_picked_level() {
-        let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/window-test");
+    fn empty_home(name: &str) -> PathBuf {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target").join(name);
         drop(fs::remove_dir_all(&home));
         fs::create_dir_all(home.join("overlay")).unwrap();
+        home
+    }
+
+    #[test]
+    fn setup_gives_the_first_level_its_number() {
+        let home = empty_home("setup-test");
+        let context = egui::Context::default();
+        let open = || Window::new(&home.join("none.exe"), &home, &context);
+        let shown = |window: &Window| window.current_level().map(|level| (level.season, level.number, window.levels.len()));
+        let mut window = open();
+        assert_eq!(window.steps[0], Step::Language { with_level: true });
+        assert_eq!(shown(&window), Some((8, 2, 1)));
+        let tab = || egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let typed = |text: &str| Some(egui::Event::Text(text.to_owned()));
+        for event in [None, Some(tab()), None, typed("9"), Some(tab()), None, typed("05"), Some(tab()), None] {
+            let input = egui::RawInput { events: event.into_iter().collect(), ..Default::default() };
+            context.run_ui(input, |ui| window.choose_first_level(ui)).textures_delta.clear();
+        }
+        assert_eq!(shown(&window), Some((9, 5, 1)));
+        drop(window);
+        let mut window = open();
+        assert_eq!(shown(&window), Some((9, 5, 1)));
+        finish(&mut window, 2966, 1370);
+        drop(window);
+        assert_eq!(open().steps[0], Step::Language { with_level: false });
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    fn click(window: &mut Window, context: &egui::Context, x: f32, y: f32) {
+        let pos = egui::pos2(x, y);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for event in [egui::Event::PointerMoved(pos), button(true), button(false), egui::Event::PointerGone] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1220.0, 860.0));
+            let input = egui::RawInput { events: vec![event], screen_rect: Some(screen), ..Default::default() };
+            context.run_ui(input, |ui| window.pages(ui)).textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn the_top_trash_can_removes_what_the_filters_show() {
+        let home = empty_home("click-test");
+        let context = egui::Context::default();
+        dress(&context);
+        let mut window = Window::new(&home.join("none.exe"), &home, &context);
+        for time in [3000, 2966, 2980] {
+            finish(&mut window, time, 1370);
+        }
+        click(&mut window, &context, 69.0, 202.0);
+        click(&mut window, &context, 1165.0, 152.0);
+        assert_eq!((window.removing.len(), window.now.attempts.len()), (3, 3));
+        click(&mut window, &context, 570.0, 472.0);
+        assert_eq!((window.removing.len(), window.now.attempts.len()), (0, 3));
+        click(&mut window, &context, 1165.0, 152.0);
+        click(&mut window, &context, 481.0, 472.0);
+        assert_eq!((window.removed.len(), window.now.attempts.len()), (1, 0));
+        click(&mut window, &context, 480.0, 146.0);
+        assert_eq!((window.removed.len(), window.now.attempts.len()), (0, 3));
+        drop(window);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn many_attempts_can_be_removed_and_brought_back() {
+        let home = empty_home("remove-test");
+        let context = egui::Context::default();
+        let mut window = Window::new(&home.join("none.exe"), &home, &context);
+        finish(&mut window, 3000, 1400);
+        window.start_session(&context);
+        window.unsent.clear();
+        finish(&mut window, 2966, 1370);
+        finish(&mut window, 2980, 1380);
+        window.remove(window.now.attempts.clone());
+        assert_eq!((window.now.attempts.len(), window.bests()[3], window.removed.len()), (0, None, 1));
+        assert_eq!(window.unsent, [2966, 2980].map(|time| Command::Remove(Outcome::Finished, Some(time))));
+        window.unsent.clear();
+        window.undo_removal();
+        assert_eq!((window.now.attempts.len(), window.bests()[3], window.removed.len()), (3, Some(2966), 0));
+        assert_eq!(window.unsent, [2966, 2980].map(|time| Command::Add(Outcome::Finished, Some(time))));
+
+        window.remove(window.now.attempts.clone());
+        finish(&mut window, 3100, 1500);
+        window.remove(window.now.attempts.clone());
+        window.start_session(&context);
+        window.unsent.clear();
+        window.undo_removal();
+        assert_eq!((window.now.attempts.len(), window.bests()[3]), (1, Some(3100)));
+        window.undo_removal();
+        assert_eq!((window.now.attempts.len(), window.bests()[3], window.removed.len()), (4, Some(2966), 0));
+        assert!(window.unsent.is_empty());
+
+        let level = window.current_level().unwrap();
+        window.change_level(level.season, level.number + 1, &context).unwrap();
+        drop(window);
+        let window = Window::new(&home.join("none.exe"), &home, &context);
+        assert!(window.now.attempts.is_empty());
+        assert_eq!(window.steps[0], Step::Language { with_level: false });
+        drop(window);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_whole_app_moves_to_the_picked_level() {
+        let home = empty_home("window-test");
         let picture =
             Section { width: 4, height: 2, colors: vec![[9; 3]; 8], ground: vec![0; 8], flags: vec![1; 8], path: Vec::new() };
         write_level(&home.join("overlay"), &Level { total: 2966, sections: vec![picture] }).unwrap();

@@ -335,9 +335,13 @@ impl Store {
         Ok(())
     }
 
-    pub fn set_removed(&self, id: i64, removed: bool) -> Result<()> {
-        self.connection.execute("UPDATE attempts SET removed = ?2 WHERE id = ?1", params![id, removed])?;
-        Ok(())
+    pub fn set_removed(&self, ids: impl IntoIterator<Item = i64>, removed: bool) -> Result<()> {
+        let all_or_none = self.connection.unchecked_transaction()?;
+        let mut update = self.connection.prepare("UPDATE attempts SET removed = ?2 WHERE id = ?1")?;
+        for id in ids {
+            update.execute(params![id, removed])?;
+        }
+        all_or_none.commit()
     }
 
     pub fn bests(&self, since: i64) -> Result<Bests> {
@@ -461,7 +465,7 @@ mod tests {
         let recorded =
             Recorded { ended: ended(Outcome::Finished, 2960, Some(1362)), ended_at: Some(1_798_299_970), untimed: Some(attempt) };
         assert_eq!(store.add_recorded([recorded].into_iter()).unwrap(), [attempt]);
-        store.set_removed(attempt, true).unwrap();
+        store.set_removed([attempt], true).unwrap();
         let known = store.known().unwrap();
         assert_eq!((known.len(), known[0].time, known[0].unix, known[0].removed), (1, Some(2960), 1_798_299_970, true));
     }
@@ -510,7 +514,7 @@ mod tests {
         store.add(ended(Outcome::Failed, 1500, Some(1300)), None, None).unwrap();
         assert_eq!(store.bests(0).unwrap(), [Some(1300), Some(1784), None, Some(2900)]);
         assert_eq!(store.bests(1).unwrap(), [None; 4]);
-        store.set_removed(4, true).unwrap();
+        store.set_removed([4], true).unwrap();
         assert_eq!(store.bests(0).unwrap(), [Some(1370), Some(1784), None, Some(2900)]);
     }
 
@@ -601,9 +605,9 @@ mod tests {
     fn a_removed_attempt_can_come_back() {
         let store = store();
         store.add(ended(Outcome::Failed, 104, None), None, None).unwrap();
-        store.set_removed(1, true).unwrap();
+        store.set_removed([1], true).unwrap();
         assert!(store.attempts().unwrap().is_empty());
-        store.set_removed(1, false).unwrap();
+        store.set_removed([1], false).unwrap();
         assert_eq!(store.attempts().unwrap().len(), 1);
     }
 

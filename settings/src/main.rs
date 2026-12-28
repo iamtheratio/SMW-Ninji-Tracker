@@ -107,8 +107,8 @@ struct Window {
     game_seen: Option<GameBests>,
     replaced: Option<Option<GameBests>>,
     filter: Filter,
-    removed: Option<Attempt>,
-    removing: Option<Attempt>,
+    removed: Vec<Vec<Attempt>>,
+    removing: Vec<Attempt>,
     import: Option<Import>,
     study: Option<Study>,
     watch: Watch,
@@ -168,8 +168,8 @@ impl Window {
             game_seen: None,
             replaced: None,
             filter: Filter::default(),
-            removed: None,
-            removing: None,
+            removed: Vec::new(),
+            removing: Vec::new(),
             import: None,
             study: None,
             watch: Watch::default(),
@@ -206,7 +206,6 @@ impl Window {
         }
         window.config.look = window.config.look.clone().with_room_for_level();
         window.find_ffmpeg(context);
-        window.steps = Step::needed(window.ffmpeg.is_some());
         if !window.config.set_up && window.config.personal_best.is_none() {
             window.config.against = Against::LatestBest;
         }
@@ -218,6 +217,8 @@ impl Window {
         let is_sure = window.config.old_game_bests.is_some() || window.config.game_bests.is_none();
         window.settle_bests();
         window.settle_levels(since, is_sure);
+        let is_new = window.levels.len() == 1 && window.now.attempts.is_empty();
+        window.steps = Step::needed(is_new, window.ffmpeg.is_some());
         window.load_icons(context);
         window
     }
@@ -277,7 +278,6 @@ impl Window {
         if let Some(Err(error)) = self.store.as_mut().map(Store::start_session) {
             self.problem = Some(failure("A new session could not be saved: {}", &error));
         }
-        self.removed = None;
     }
 
     fn find_ffmpeg(&mut self, context: &egui::Context) {

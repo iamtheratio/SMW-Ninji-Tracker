@@ -21,11 +21,24 @@ const LEAST_GAP: f32 = 18.0;
 const MOST_GAP: f32 = 40.0;
 const TO_THE_MINUTE: usize = 16;
 const ACTIONS: f32 = 136.0;
+const OUTCOMES: [(&str, Option<Outcome>); 3] =
+    [("All Results", None), ("Finishes", Some(Outcome::Finished)), ("Death + Resets", Some(Outcome::Failed))];
+const SESSIONS: [(&str, bool); 2] = [("All Sessions", false), ("This Session", true)];
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Filter {
     outcome: Option<Outcome>,
     this_session: bool,
+}
+
+impl Filter {
+    fn name(self) -> String {
+        format!("{}, {}", label(&OUTCOMES, self.outcome), label(&SESSIONS, self.this_session))
+    }
+}
+
+fn label<T: PartialEq>(choices: &[(&'static str, T)], chosen: T) -> &'static str {
+    choices.iter().find(|(_, choice)| *choice == chosen).map_or("", |(name, _)| say(name))
 }
 
 fn widths(ui: &Ui) -> [f32; 11] {
@@ -85,18 +98,14 @@ impl Window {
         title(ui, say("Attempts"));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            for (label, outcome) in [
-                (say("All Results"), None),
-                (say("Finishes"), Some(Outcome::Finished)),
-                (say("Death + Resets"), Some(Outcome::Failed)),
-            ] {
-                if choice(ui, label, self.filter.outcome == outcome) {
+            for (label, outcome) in OUTCOMES {
+                if choice(ui, say(label), self.filter.outcome == outcome) {
                     self.filter.outcome = outcome;
                 }
             }
             ui.add_space(14.0);
-            for (label, this_session) in [(say("All Sessions"), false), (say("This Session"), true)] {
-                if choice(ui, label, self.filter.this_session == this_session) {
+            for (label, this_session) in SESSIONS {
+                if choice(ui, say(label), self.filter.this_session == this_session) {
                     self.filter.this_session = this_session;
                 }
             }
@@ -128,11 +137,15 @@ impl Window {
                 });
             });
         });
-        if let Some(attempt) = self.removed.clone() {
+        if let Some(removed) = self.removed.last() {
+            let text = match removed.as_slice() {
+                [attempt] => fill("Attempt {} was removed.", &[&attempt.id]),
+                attempts => fill("{} attempts were removed.", &[&attempts.len()]),
+            };
             ui.horizontal(|ui| {
-                ui.label(fill("Attempt {} was removed.", &[&attempt.id]));
+                ui.label(text);
                 if ui.button(say("Undo")).clicked() {
-                    self.set_removed(&attempt, false);
+                    self.undo_removal();
                 }
             });
         }
@@ -156,11 +169,16 @@ impl Window {
             ui.label(say("No attempts here yet."));
             return;
         }
-        let (mut removing, mut comparing, mut viewing) = (None, None, None);
+        let (mut removing, mut comparing, mut viewing) = (Vec::new(), None, None);
         let compared = self.chosen_run();
         let widths = widths(ui);
         egui::Frame::new().fill(SUNKEN).corner_radius(4).show(ui, |ui| {
-            cells(ui, false, store::COLUMNS.map(|name| RichText::new(say(name)).strong().color(INK)), &widths, |_| {});
+            cells(ui, false, store::COLUMNS.map(|name| RichText::new(say(name)).strong().color(INK)), &widths, |ui| {
+                ui.add_space(EDGE);
+                if trash_button(ui, say("Remove All Shown")).clicked() {
+                    removing = shown.iter().copied().cloned().collect();
+                }
+            });
         });
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::vertical().id_salt("attempts").auto_shrink(false).show_rows(ui, ROW, shown.len(), |ui, rows| {
@@ -187,7 +205,7 @@ impl Window {
                     ui.add_space(EDGE);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if trash_button(ui, say("Remove")).clicked() {
-                        removing = Some(attempt.clone());
+                        removing = vec![attempt.clone()];
                     }
                     let can_view = self.viewable.contains(&attempt.id);
                     let button = ui.add_enabled(can_view, |ui: &mut Ui| view_button(ui, say("View")));
@@ -206,7 +224,7 @@ impl Window {
                 });
             }
         });
-        if removing.is_some() {
+        if !removing.is_empty() {
             self.removing = removing;
         }
         if let Some(attempt) = viewing {
@@ -219,34 +237,49 @@ impl Window {
     }
 
     fn confirm_removal(&mut self, ui: &mut Ui) {
-        let Some(attempt) = self.removing.clone() else {
-            return;
+        let (name, text) = match self.removing.as_slice() {
+            [] => return,
+            [attempt] => (fill("Remove Attempt {}?", &[&attempt.id]), say("It will no longer count in your numbers.").to_owned()),
+            attempts => (fill("Remove {} Attempts?", &[&attempts.len()]), self.filter.name()),
         };
-        let name = fill("Remove Attempt {}?", &[&attempt.id]);
-        let Some(confirmed) = ask(ui, &name, say("It will no longer count in your numbers."), say("Remove")) else { return };
+        let Some(confirmed) = ask(ui, &name, &text, say("Remove")) else { return };
+        let attempts = std::mem::take(&mut self.removing);
         if confirmed {
-            self.set_removed(&attempt, true);
+            self.remove(attempts);
         }
-        self.removing = None;
     }
 
-    fn set_removed(&mut self, attempt: &Attempt, removed: bool) {
-        let Some(store) = &self.store else { return };
-        if let Err(error) = store.set_removed(attempt.id, removed) {
-            self.problem = Some(failure("That attempt could not be changed: {}", &error));
-            return;
+    pub fn remove(&mut self, attempts: Vec<Attempt>) {
+        if self.set_removed(&attempts, true) {
+            self.removed.push(attempts);
         }
-        if attempt.session == self.session() {
-            let Attempt { outcome, time, .. } = *attempt;
+    }
+
+    pub fn undo_removal(&mut self) {
+        let Some(attempts) = self.removed.pop() else { return };
+        if !self.set_removed(&attempts, false) {
+            self.removed.push(attempts);
+        }
+    }
+
+    fn set_removed(&mut self, attempts: &[Attempt], removed: bool) -> bool {
+        let Some(store) = &self.store else { return false };
+        if let Err(error) = store.set_removed(attempts.iter().map(|attempt| attempt.id), removed) {
+            self.problem = Some(failure("Your attempts could not be changed: {}", &error));
+            return false;
+        }
+        let session = self.session();
+        for &Attempt { outcome, time, .. } in attempts.iter().filter(|attempt| attempt.session == session) {
             self.send(if removed { Command::Remove(outcome, time) } else { Command::Add(outcome, time) });
         }
         let live = self.now.attempts.iter().filter(|attempt| attempt.session.is_some());
-        if removed && live.map(|attempt| attempt.id).max() == Some(attempt.id) {
+        let latest = live.map(|attempt| attempt.id).max();
+        if removed && attempts.iter().any(|attempt| Some(attempt.id) == latest) {
             self.records = Records::default();
         }
-        self.removed = removed.then(|| attempt.clone());
         self.load_attempts();
         self.find_runs();
+        true
     }
 
     fn add_missed(&mut self, outcome: Outcome) {
