@@ -10,6 +10,8 @@ use crate::look::Look;
 
 const LARGEST_FILE: u64 = 64 * 1024;
 const BEST_NAMES: [&str; 4] = ["part-one-pb", "part-two-pb", "sum-of-best-pb", "full-run-pb"];
+const LEVEL_NAMES: [&str; 8] =
+    ["compare", "personal-best", "game-bests", "pb-from", "pb-since", "typed-at", "old-game-bests", "watch-from"];
 const WATCHED_NAMES: [&str; 2] = ["watch-1", "watch-2"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,6 +90,7 @@ pub struct Config {
     pub game_bests: Option<GameBests>,
     pub bests_from: Option<Origin>,
     pub bests_since: i64,
+    pub level: Option<i64>,
     pub typed_at: [i64; 4],
     pub old_game_bests: Option<GameBests>,
     pub look: Look,
@@ -124,6 +127,7 @@ impl Default for Config {
             game_bests: None,
             bests_from: None,
             bests_since: 0,
+            level: None,
             typed_at: [0; 4],
             old_game_bests: None,
             look: Look::default(),
@@ -152,6 +156,7 @@ impl Config {
                 "game-bests" => config.game_bests = bests::parse(value),
                 "pb-from" => config.bests_from = Origin::from_code(value),
                 "pb-since" => config.bests_since = value.parse().unwrap_or_default(),
+                "level" => config.level = value.parse().ok(),
                 "typed-at" => config.typed_at = numbers(value).unwrap_or_default(),
                 "old-game-bests" => config.old_game_bests = bests::parse(value),
                 "compare" => config.against = Against::read(value),
@@ -223,6 +228,9 @@ impl Config {
         if self.bests_since != 0 {
             text += &format!("pb-since={}\n", self.bests_since);
         }
+        if let Some(level) = self.level {
+            text += &format!("level={level}\n");
+        }
         if self.typed_at != [0; 4] {
             text += &format!("typed-at={}\n", self.typed_at.map(|attempt| attempt.to_string()).join(","));
         }
@@ -237,9 +245,27 @@ impl Config {
         text + &self.look.lines()
     }
 
+    pub fn level_lines(&self) -> String {
+        lines_where(&self.write(), is_of_level)
+    }
+
+    pub fn take_level(&mut self, level: i64, lines: &str) {
+        let shared = lines_where(&self.write(), |line| !is_of_level(line));
+        *self = Self { level: Some(level), regenerate_map: false, ..Self::read(&(shared + &lines_where(lines, is_of_level))) };
+    }
+
     pub fn save(&self, file: &Path) -> io::Result<()> {
         replace(file, &self.write())
     }
+}
+
+fn lines_where(text: &str, wanted: impl Fn(&str) -> bool) -> String {
+    text.lines().filter(|line| wanted(line)).map(|line| format!("{line}\n")).collect()
+}
+
+fn is_of_level(line: &str) -> bool {
+    let name = line.split_once('=').map_or(line, |(name, _)| name);
+    LEVEL_NAMES.contains(&name) || BEST_NAMES.contains(&name) || WATCHED_NAMES.contains(&name)
 }
 
 fn package_folders() -> Vec<PathBuf> {

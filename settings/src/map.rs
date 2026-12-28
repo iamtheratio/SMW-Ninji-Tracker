@@ -50,6 +50,15 @@ pub fn rival(level: &Level, time: u32) -> Option<(usize, (i32, i32))> {
     Some((index, section.mario_at(time)?))
 }
 
+pub fn settled(line: &[(usize, i32, i32)], sections: usize, is_over: bool) -> Vec<(usize, Pace)> {
+    let latest = line.last().map_or(0, |&(section, ..)| section);
+    let of = |section: usize| {
+        let gaps: Vec<_> = line.iter().filter(|spot| spot.0 == section).map(|&(_, x, gap)| (x, gap)).collect();
+        settle(&gaps, is_over || section < latest, None).into_iter().map(move |pace| (section, pace))
+    };
+    (0..sections).flat_map(of).collect()
+}
+
 impl Run<'_> {
     fn bands(&self) -> Vec<(SlowSpot, Color32, String)> {
         let known = |spot: &SlowSpot| spot.section < self.known.level.sections.len();
@@ -61,12 +70,7 @@ impl Run<'_> {
     }
 
     fn paces(&self) -> Vec<(usize, Pace)> {
-        let latest = self.line.last().map_or(0, |&(section, ..)| section);
-        let of = |section: usize| {
-            let gaps: Vec<_> = self.line.iter().filter(|spot| spot.0 == section).map(|&(_, x, gap)| (x, gap)).collect();
-            settle(&gaps, self.spot.is_none() || section < latest, None).into_iter().map(move |pace| (section, pace))
-        };
-        (0..self.known.level.sections.len()).flat_map(of).collect()
+        settled(self.line, self.known.level.sections.len(), self.spot.is_none())
     }
 
     fn tone(&self, gap: Option<i32>) -> Color32 {
@@ -96,7 +100,7 @@ fn draw_map(painter: &Painter, area: Rect, run: &Run, scale: f32, size: f32) {
     for (index, (section, picture)) in level.sections.iter().zip(&run.known.pictures).enumerate() {
         let drawn = vec2(section.width as f32, section.height as f32) * scale;
         painter.image(picture.id(), Rect::from_min_size(place((index, (0, 0))), drawn), WHOLE, Color32::WHITE);
-        for screen in (0..).take_while(|screen| screen * SCREEN + SCREEN / 4 < section.width as i32) {
+        for screen in section.screens() {
             let x = place((index, (screen * SCREEN, 0))).x;
             if screen > 0 {
                 painter.vline(x, area.y_range(), Stroke::new(1.0, Color32::from_white_alpha(110)));
@@ -204,7 +208,7 @@ pub fn draw_waiting(painter: &Painter, area: Rect, look: &Look, scale: f32) {
 }
 
 pub fn draw(painter: &Painter, area: Rect, look: &Look, scale: f32, run: &Run) {
-    let tallest = run.known.level.sections.iter().map(|section| section.height).max().unwrap_or(1) as f32;
+    let tallest = run.known.level.tallest();
     let (zoom, [map, caption, chart]) = split(area, look, scale, tallest);
     if look.map {
         draw_map(painter, map, run, zoom, look.icon_size as f32 * scale);

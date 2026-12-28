@@ -5,13 +5,16 @@ mod best_times;
 mod compare;
 mod history;
 mod import;
+mod levels;
 mod live;
 mod map;
 mod matching;
 mod overlay;
+mod pace;
 mod review;
 mod runs;
 mod setup;
+mod stats;
 mod store;
 mod theme;
 mod tracker;
@@ -33,22 +36,22 @@ use compare::{KnownLevel, Study};
 use eframe::egui::{self, Frame, RichText, TextureHandle, Ui};
 use history::Filter;
 use import::Import;
+use levels::{LevelData, LevelForm};
 use ninji_tracker::bests::{self, Bests, GameBests, Origin, Records};
 use ninji_tracker::config::{Against, Config, find_ffmpeg};
 use ninji_tracker::control::{Command, Ended, Message, Report, Status};
 use ninji_tracker::emulator::{can_capture, emulators, played_on};
 use ninji_tracker::icons::Icon;
 use ninji_tracker::language::Language;
-use ninji_tracker::overlay::{SESSION, saved_runs, write_bests, write_icons, write_look, write_worst};
+use ninji_tracker::overlay::{SESSION, saved_runs, write_bests, write_icons, write_look, write_pictures, write_worst};
 use ninji_tracker::progress::Spot;
 use ninji_tracker::reader;
 use ninji_tracker::recording::{background, cameras};
 use ninji_tracker::tally::{Counts, Tally};
 use ninji_tracker::timeline::{SlowSpot, SlowSpots};
 use review::Review;
-use runs::Fitting;
 use setup::Step;
-use store::{Attempt, Store};
+use store::{Attempt, LevelName, Store};
 use theme::{INK, QUIET, SIDEBAR, SURFACE, display, page_link, title};
 use tracker::Tracker;
 use watch::Watch;
@@ -96,24 +99,20 @@ struct Window {
     report: Option<Report>,
     counts: Counts,
     store: Option<Store>,
-    attempts: Vec<Attempt>,
-    tracked_bests: Bests,
+    levels: Vec<LevelName>,
+    level_form: Option<LevelForm>,
+    now: LevelData,
     shared_bests: Option<(Bests, [bool; 4])>,
     records: Records,
-    typed_bests: [String; 4],
-    later_bests: Bests,
     game_seen: Option<GameBests>,
+    replaced: Option<Option<GameBests>>,
     filter: Filter,
     removed: Option<Attempt>,
     removing: Option<Attempt>,
     import: Option<Import>,
     study: Option<Study>,
     watch: Watch,
-    level: Option<KnownLevel>,
-    runs: Vec<(i64, u32)>,
-    fitting: Fitting,
     compared: Option<Option<i64>>,
-    worst: Option<SlowSpot>,
     slow: SlowSpots,
     kept: Option<u32>,
     viewable: HashSet<i64>,
@@ -135,7 +134,6 @@ struct Window {
     step: usize,
     problem: Option<String>,
     confirming: bool,
-    is_new_level: bool,
     copied_at: Option<Instant>,
 }
 
@@ -162,24 +160,20 @@ impl Window {
             report: None,
             counts: Tally::default().counts(),
             store: None,
-            attempts: Vec::new(),
-            tracked_bests: [None; 4],
+            levels: Vec::new(),
+            level_form: None,
+            now: LevelData::default(),
             shared_bests: None,
             records: Records::default(),
-            typed_bests: Default::default(),
-            later_bests: [None; 4],
             game_seen: None,
+            replaced: None,
             filter: Filter::default(),
             removed: None,
             removing: None,
             import: None,
             study: None,
             watch: Watch::default(),
-            level: None,
-            runs: Vec::new(),
-            fitting: Fitting::default(),
             compared: None,
-            worst: None,
             slow: SlowSpots::default(),
             kept: None,
             viewable: HashSet::new(),
@@ -203,10 +197,13 @@ impl Window {
                 failure("Your settings could not be read, so changes won't be saved. Open the app again. {}", &error)
             }),
             confirming: false,
-            is_new_level: false,
             copied_at: None,
         };
-        window.level = KnownLevel::load(&window.folder, context);
+        window.recover_map();
+        window.now.level = KnownLevel::load(&window.folder, context);
+        if let Some(known) = &window.now.level {
+            drop(write_pictures(&window.folder, &known.level));
+        }
         window.config.look = window.config.look.clone().with_room_for_level();
         window.find_ffmpeg(context);
         window.steps = Step::needed(window.ffmpeg.is_some());
@@ -217,13 +214,16 @@ impl Window {
         window.counts = Tally::load(&window.folder.join(SESSION)).unwrap_or_default().counts();
         window.viewable = saved_runs(&window.folder).into_iter().collect();
         window.find_runs();
+        let since = window.config.bests_from.map_or(0, |_| window.config.bests_since);
+        let is_sure = window.config.old_game_bests.is_some() || window.config.game_bests.is_none();
         window.settle_bests();
+        window.settle_levels(since, is_sure);
         window.load_icons(context);
         window
     }
 
     fn open_store(&mut self) {
-        match open_store(&self.folder) {
+        match open_store(&self.folder, self.config.level) {
             Ok(store) => self.store = Some(store),
             Err(error) => self.problem = Some(failure("Your attempts can't be saved: {}", &error)),
         }
@@ -239,17 +239,10 @@ impl Window {
     }
 
     fn load_attempts(&mut self) {
-        match self.store.as_ref().map(Store::attempts) {
-            Some(Ok(attempts)) => self.attempts = attempts,
-            Some(Err(error)) => self.problem = Some(failure("Your attempts could not be read: {}", &error)),
-            None => {}
+        let Some(store) = &self.store else { return };
+        if let Err(error) = self.now.read_attempts(store, &self.config) {
+            self.problem = Some(failure("Your attempts could not be read: {}", &error));
         }
-        match self.store.as_ref().map(|store| store.bests(self.config.bests_since)) {
-            Some(Ok(bests)) => self.tracked_bests = bests,
-            Some(Err(error)) => self.problem = Some(failure("Your best times could not be read: {}", &error)),
-            None => {}
-        }
-        self.load_later_bests();
     }
 
     fn share_bests(&mut self) {
@@ -260,8 +253,8 @@ impl Window {
     }
 
     fn share_worst(&mut self) {
-        if self.shared_worst != Some(self.worst) && write_worst(&self.folder, self.worst).is_ok() {
-            self.shared_worst = Some(self.worst);
+        if self.shared_worst != Some(self.now.worst) && write_worst(&self.folder, self.now.worst).is_ok() {
+            self.shared_worst = Some(self.now.worst);
         }
     }
 
@@ -292,7 +285,7 @@ impl Window {
         self.ffmpeg = find_ffmpeg(self.config.ffmpeg.as_deref(), home);
         self.cameras_asked = None;
         self.list_cameras(context);
-        if self.level.is_none() && self.study.is_none() {
+        if self.now.level.is_none() && self.study.is_none() {
             self.start_study();
         }
     }
@@ -347,10 +340,11 @@ impl Window {
                         if self.config.bests_from == Some(Origin::Game) {
                             self.records.game_shows(times);
                         }
-                        self.config.game_bests = Some(times);
+                        self.replaced = Some(self.config.game_bests.replace(times));
                     }
                 }
                 Message::Slow(spots) => self.slow = spots,
+                Message::Gone => self.spot = None,
                 Message::Kept(number) => self.kept = Some(number),
                 Message::Ended(ended) => {
                     self.spot = None;
@@ -378,6 +372,7 @@ impl Window {
             }
             self.tracker = None;
             self.report = None;
+            self.spot = None;
             self.next_start = Instant::now() + RETRY;
         }
         if Instant::now() < self.next_start || self.picker.as_ref().is_some_and(Picker::is_waiting) {
@@ -423,6 +418,7 @@ impl Window {
         self.receive(context);
         self.tracker = None;
         self.report = None;
+        self.spot = None;
         self.next_start = Instant::now();
     }
 
@@ -434,7 +430,9 @@ impl Window {
 
     fn sidebar(&mut self, ui: &mut Ui) {
         ui.label(RichText::new("Ninji Tracker").font(display(24.0)).color(INK));
-        ui.add_space(18.0);
+        ui.add_space(14.0);
+        self.level_picker(ui);
+        ui.add_space(14.0);
         for (page, name) in PAGES {
             if page_link(ui, say(name), self.page == page) {
                 self.page = page;
@@ -456,13 +454,13 @@ impl Window {
 
     fn pages(&mut self, ui: &mut Ui) {
         let side = Frame::new().fill(SIDEBAR).inner_margin(18);
-        egui::Panel::left("pages").exact_size(210.0).resizable(false).show_separator_line(false).frame(side).show(ui, |ui| {
+        egui::Panel::left("pages").exact_size(234.0).resizable(false).show_separator_line(false).frame(side).show(ui, |ui| {
             self.sidebar(ui);
         });
         egui::CentralPanel::default().frame(Frame::new().fill(SURFACE).inner_margin(26)).show(ui, |ui| {
             self.show_problem(ui);
             match self.page {
-                Page::Live => scrolling(ui, |ui| self.live(ui)),
+                Page::Live => scrolling_within(ui, f32::INFINITY, |ui| self.live(ui)),
                 Page::Attempts => self.history(ui),
                 Page::Overlay => {
                     title(ui, say("Overlay"));
@@ -490,10 +488,11 @@ impl Window {
     }
 }
 
-fn open_store(folder: &Path) -> Result<Store, Box<dyn Error>> {
+fn open_store(folder: &Path, level: Option<i64>) -> Result<Store, Box<dyn Error>> {
     fs::create_dir_all(folder)?;
     let earlier_file = folder.join(SESSION);
     let mut store = Store::open(&folder.join("attempts.db"))?;
+    store.use_level(level)?;
     if store.is_empty()? {
         store.import(Tally::load(&earlier_file)?.endings())?;
     }
@@ -549,7 +548,7 @@ impl eframe::App for Window {
         if self.page != Page::Watch {
             self.watch.leave();
         }
-        self.spot_is_shown.store(self.config.set_up && self.page == Page::Overlay, Ordering::Relaxed);
+        self.spot_is_shown.store(self.config.set_up && matches!(self.page, Page::Live | Page::Overlay), Ordering::Relaxed);
         if self.config.set_up {
             self.pages(ui);
         } else {

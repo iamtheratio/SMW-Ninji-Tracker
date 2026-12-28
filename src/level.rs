@@ -12,6 +12,7 @@ pub const SCREEN: i32 = 256;
 const PASSING: u32 = 12;
 
 pub const SEEN: u8 = 1;
+const MOST_FILLED: usize = 8;
 pub const FIXED: [u8; 3] = [2, 4, 8];
 
 pub fn is_leap(before: (u32, i32), after: (u32, i32)) -> bool {
@@ -60,6 +61,11 @@ impl<'a> Reader<'a> {
 }
 
 impl Section {
+    pub fn screens(&self) -> impl Iterator<Item = i32> {
+        let width = self.width as i32;
+        (0..).take_while(move |screen| screen * SCREEN + SCREEN / 4 < width)
+    }
+
     fn write(&self, out: &mut Vec<u8>) {
         for size in [self.width, self.height, self.path.len()] {
             out.extend((size as i32).to_le_bytes());
@@ -92,6 +98,21 @@ impl Section {
         Some(Self { width, height, colors, ground, flags, path })
     }
 
+    pub fn filled_colors(&self) -> Vec<[u8; 3]> {
+        let mut colors = self.colors.clone();
+        let is_seen = |x: usize, y: usize| self.flags.get(y * self.width + x).is_some_and(|flags| flags & SEEN != 0);
+        for x in 0..self.width {
+            let edges = [(0..self.height).find(|&y| is_seen(x, y)), (0..self.height).rfind(|&y| is_seen(x, y))];
+            let [Some(top), Some(bottom)] = edges else { continue };
+            for (edge, gap) in [(top, 0..top), (bottom, bottom + 1..self.height)] {
+                if gap.len() <= MOST_FILLED {
+                    gap.for_each(|y| colors[y * self.width + x] = self.colors[edge * self.width + x]);
+                }
+            }
+        }
+        colors
+    }
+
     pub fn picture(&self) -> Vec<u8> {
         let row_bytes = (self.width * 3).next_multiple_of(4);
         let size = row_bytes * self.height;
@@ -104,7 +125,7 @@ impl Section {
         for value in [0, size as u32, 0, 0, 0, 0] {
             out.extend(value.to_le_bytes());
         }
-        for row in self.colors.chunks(self.width.max(1)).rev() {
+        for row in self.filled_colors().chunks(self.width.max(1)).rev() {
             let start = out.len();
             out.extend(row.iter().flat_map(|&[red, green, blue]| [blue, green, red]));
             out.resize(start + row_bytes, 0);
@@ -161,6 +182,15 @@ const LOST_FOR: u32 = 150;
 const NEAR: u32 = 48;
 
 impl Level {
+    pub fn last_place(&self) -> Option<(usize, (i32, i32))> {
+        let seen = |section: &Section| section.path.iter().rev().find_map(|step| step.mario);
+        self.sections.iter().enumerate().rev().find_map(|(index, section)| Some((index, seen(section)?)))
+    }
+
+    pub fn tallest(&self) -> f32 {
+        self.sections.iter().map(|section| section.height).max().unwrap_or(1) as f32
+    }
+
     pub fn run(&self) -> Self {
         let only_path = |section: &Section| Section { path: section.path.clone(), ..Section::default() };
         Self { total: self.total, sections: self.sections.iter().map(only_path).collect() }

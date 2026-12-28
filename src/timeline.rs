@@ -53,6 +53,14 @@ pub struct SlowSpot {
 pub type SlowSpots = [Option<SlowSpot>; 3];
 
 impl SlowSpot {
+    pub fn middle(&self) -> i32 {
+        (self.from + self.to) / 2
+    }
+
+    pub fn screen(&self) -> i32 {
+        self.middle() / SCREEN + 1
+    }
+
     pub fn script(&self) -> String {
         let Self { section, from, to, loss, why } = self;
         format!("{{\"section\":{section},\"from\":{from},\"to\":{to},\"loss\":{loss},\"why\":\"{}\"}}", why.text())
@@ -272,9 +280,13 @@ pub fn paces(run: &Level, rival: &Level, stage: Stage) -> Vec<Vec<Pace>> {
     run.sections.iter().zip(&rival.sections).enumerate().map(of).collect()
 }
 
-pub fn spots_of(run: &Level, rival: &Level, stage: Stage, most: usize) -> Vec<SlowSpot> {
+fn spots_of(run: &Level, rival: &Level, stage: Stage, most: usize) -> Vec<SlowSpot> {
+    spots_in(&paces(run, rival, stage), run, rival, most)
+}
+
+pub fn spots_in(paces: &[Vec<Pace>], run: &Level, rival: &Level, most: usize) -> Vec<SlowSpot> {
     let mut found: Vec<(i32, SlowSpot)> = Vec::new();
-    for (section, paces) in paces(run, rival, stage).into_iter().enumerate() {
+    for (section, paces) in paces.iter().enumerate() {
         let gaps: Vec<(i32, i32)> = paces.iter().filter(|pace| pace.is_settled).map(|pace| (pace.x, pace.gap)).collect();
         for (index, &(from, before)) in gaps.iter().enumerate() {
             let near = |&(place, &(to, _)): &(usize, &(i32, i32))| place == 0 || to - from <= WIDEST_SPOT;

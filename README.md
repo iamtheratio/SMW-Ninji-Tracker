@@ -32,13 +32,32 @@ Using an emulator? Open it before step 4 so it shows in the list.
 
 ## Live
 
-See your numbers while you play. The chart counts your attempts by the second they ended.
+See your run on the map and the pace chart while you play. Between runs, you see your latest attempt. Drag the chart to look around the level.
 
-![The Live page with PBs, counts and the Attempts by Time chart](docs/screenshots/live.png)
+![The Live page with the map, pace chart, PBs and slow spots](docs/screenshots/live.png)
+
+- **Pace chart:** green is ahead of the run you're racing, red is behind. The gray line is how your last 10 finishes usually go.
+- **Slow Spots:** where your last 10 finishes lost the most time.
+- **Finishes Over Time:** point at a dot to see that run.
+- **Deaths + Resets by Screen:** where your attempts end.
+
+The buttons at the top:
 
 - **Pause Counting:** practice without adding attempts.
 - **Last Run:** see your latest attempt on the map.
 - **New Session:** set your attempt numbers back to 0. Your attempt list stays.
+- **New Level:** start another Ninji.
+
+## Levels
+
+Each Ninji level has its own map, PBs and attempts.
+
+1. Before you race a new Ninji, press **New Level** on the **Live** page.
+2. Set the season and level, then press **Start New Level**.
+
+To go back to an older level, pick it in the list at the top left. The whole app moves to that level, and your runs are saved there. Switch back before you race another one.
+
+Wrong number? Press **Change Number** in **Settings**.
 
 ## Attempts
 
@@ -98,8 +117,6 @@ Pick the run you want to race against:
 ![The Compare page with the level map and icons](docs/screenshots/compare.png)
 
 You can also pick an icon for each run or upload your own.
-
-Playing a new level? Press **Start New Level**. It clears your map and PBs, and your next finish makes the new map. Your attempts stay.
 
 ## Watch
 

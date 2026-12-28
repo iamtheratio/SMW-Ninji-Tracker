@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::thread;
 
@@ -13,12 +13,13 @@ use ninji_tracker::timer::clock;
 
 use crate::Window;
 use crate::compare::KnownLevel;
+use crate::levels::LevelData;
 use crate::store::Attempt;
 use crate::theme::{note, section};
 use crate::words::{failure, fill, say};
 
 const KEPT_MAP: &str =
-    "Your finish didn't match this map, so the map wasn't changed. Press Start New Level on the Compare page to start over.";
+    "Your finish didn't match this map, so the map wasn't changed. Press New Level on the Live page to start over.";
 
 const READERS: usize = 8;
 
@@ -73,7 +74,7 @@ impl Fitting {
     }
 }
 
-fn fastest(runs: &[(i64, u32)]) -> Option<i64> {
+pub fn fastest(runs: &[(i64, u32)]) -> Option<i64> {
     runs.iter().rev().min_by_key(|&&(_, time)| time).map(|&(attempt, _)| attempt)
 }
 
@@ -96,24 +97,30 @@ pub fn describe(attempt: &Attempt) -> String {
     fill("Attempt {}: {}, {}", &[&attempt.id, &time, &date])
 }
 
-impl Window {
-    pub fn find_runs(&mut self) {
+impl LevelData {
+    pub fn find_runs(&mut self, folder: &Path, viewable: &HashSet<i64>) {
         let Some(known) = &self.level else {
             self.runs.clear();
             self.worst = None;
             return;
         };
-        let is_saved = |attempt: &&Attempt| attempt.outcome == Outcome::Finished && self.viewable.contains(&attempt.id);
+        let is_saved = |attempt: &&Attempt| attempt.outcome == Outcome::Finished && viewable.contains(&attempt.id);
         let finishes: Vec<i64> = self.attempts.iter().filter(is_saved).map(|attempt| attempt.id).collect();
-        self.fitting.learn(&self.folder, &known.recorded, &finishes);
+        self.fitting.learn(folder, &known.recorded, &finishes);
         let total = |&attempt: &i64| self.fitting.total(attempt).map(|total| (attempt, total));
         self.runs = finishes.iter().filter_map(total).collect();
-        self.find_worst();
+        self.find_worst(folder);
     }
 
-    fn find_worst(&mut self) {
-        let latest = self.runs.last().and_then(|&(attempt, _)| Level::load(&run_file(&self.folder, attempt)));
+    pub fn find_worst(&mut self, folder: &Path) {
+        let latest = self.runs.last().and_then(|&(attempt, _)| Level::load(&run_file(folder, attempt)));
         self.worst = self.level.as_ref().zip(latest).and_then(|(known, run)| worst(&run, &known.level));
+    }
+}
+
+impl Window {
+    pub fn find_runs(&mut self) {
+        self.now.find_runs(&self.folder, &self.viewable);
     }
 
     pub fn keep_run(&mut self, attempt: i64, is_finish: bool) {
@@ -127,7 +134,7 @@ impl Window {
     pub fn keep_path(&mut self, from: &Path, number: u32, attempt: i64) {
         match keep_ended(from, &self.folder, number, attempt) {
             Ok(()) => {
-                self.fitting.forget(attempt);
+                self.now.fitting.forget(attempt);
                 self.viewable.insert(attempt);
             }
             Err(error) => self.problem = Some(failure("That run could not be saved: {}", &error)),
@@ -138,20 +145,20 @@ impl Window {
         if let Err(error) = save_run(&self.folder, attempt, run) {
             self.problem = Some(failure("That run could not be saved for comparing: {}", &error));
         } else {
-            self.fitting.forget(attempt);
+            self.now.fitting.forget(attempt);
             self.viewable.insert(attempt);
         }
         self.find_runs();
     }
 
     pub fn use_new_map(&mut self, context: &egui::Context) {
-        self.level = KnownLevel::load(&self.folder, context);
+        self.now.level = KnownLevel::load(&self.folder, context);
         self.compared = None;
-        let Some(run) = self.level.as_ref().map(|known| known.recorded.run()) else { return };
+        let Some(run) = self.now.level.as_ref().map(|known| known.recorded.run()) else { return };
         let look = &mut self.config.look;
         look.height = look.height.max(look.best_height());
         let made_from = |attempt: &&Attempt| attempt.outcome == Outcome::Finished && attempt.time == Some(run.total);
-        match self.attempts.iter().rev().find(made_from).map(|attempt| attempt.id) {
+        match self.now.attempts.iter().rev().find(made_from).map(|attempt| attempt.id) {
             Some(attempt) => self.save_run(attempt, &run),
             None => self.find_runs(),
         }
@@ -160,7 +167,7 @@ impl Window {
     pub fn use_regenerated_map(&mut self, is_same_level: bool, context: &egui::Context) {
         self.config.regenerate_map = false;
         if is_same_level {
-            self.level = KnownLevel::load(&self.folder, context);
+            self.now.level = KnownLevel::load(&self.folder, context);
             self.compared = None;
             self.find_runs();
         } else {
@@ -169,7 +176,7 @@ impl Window {
     }
 
     pub fn chosen_run(&self) -> Option<i64> {
-        choose(self.config.against, self.config.personal_best.is_some(), &self.runs, self.full_run_best())
+        choose(self.config.against, self.config.personal_best.is_some(), &self.now.runs, self.full_run_best())
     }
 
     fn full_run_best(&self) -> Option<u32> {
@@ -177,9 +184,9 @@ impl Window {
     }
 
     fn describe_best(&self) -> String {
-        let chosen = self.chosen_run().and_then(|run| self.attempts.iter().find(|attempt| attempt.id == run));
+        let chosen = self.chosen_run().and_then(|run| self.now.attempts.iter().find(|attempt| attempt.id == run));
         let raced = chosen.map_or_else(|| say("your recording").to_owned(), describe);
-        match self.full_run_best().filter(|&best| !holds_best(&self.runs, Some(best))) {
+        match self.full_run_best().filter(|&best| !holds_best(&self.now.runs, Some(best))) {
             Some(best) => fill("Your {} PB has no saved run, so you're racing {} until you beat it.", &[&clock(best), &raced]),
             None => raced,
         }
@@ -190,12 +197,12 @@ impl Window {
         if self.compared == Some(chosen) || self.tracker.is_none() {
             return;
         }
-        let Some(known) = &mut self.level else { return };
+        let Some(known) = &mut self.now.level else { return };
         let run = chosen.and_then(|attempt| Level::load(&run_file(&self.folder, attempt)));
         known.level.follow_run(run.as_ref().unwrap_or(&known.recorded));
         self.line.clear();
         self.compared = Some(chosen);
-        self.find_worst();
+        self.now.find_worst(&self.folder);
         self.send(Command::Compare(chosen));
     }
 
@@ -203,7 +210,7 @@ impl Window {
         section(ui, say("Compare Against"));
         let picked = match self.config.against {
             Against::Attempt(attempt) => attempt,
-            _ => self.runs.last().map_or(0, |&(attempt, _)| attempt),
+            _ => self.now.runs.last().map_or(0, |&(attempt, _)| attempt),
         };
         let against = &mut self.config.against;
         ui.horizontal(|ui| {
@@ -217,19 +224,19 @@ impl Window {
             self.choose_recording(ui);
             return;
         }
-        if self.config.against == Against::LatestBest && (self.config.personal_best.is_some() || !self.runs.is_empty()) {
+        if self.config.against == Against::LatestBest && (self.config.personal_best.is_some() || !self.now.runs.is_empty()) {
             note(ui, &self.describe_best());
             return;
         }
-        if self.runs.is_empty() {
+        if self.now.runs.is_empty() {
             note(ui, say("Finish a run to compare against it. Each finish from now on is saved."));
             return;
         }
-        let finished = |id: i64| self.attempts.iter().find(|attempt| attempt.id == id);
+        let finished = |id: i64| self.now.attempts.iter().find(|attempt| attempt.id == id);
         let shown = self.chosen_run().and_then(finished).map(describe).unwrap_or_default();
         let against = &mut self.config.against;
         egui::ComboBox::from_id_salt("against").width(320.0).selected_text(shown).show_ui(ui, |ui| {
-            for attempt in self.runs.iter().rev().filter_map(|&(run, _)| finished(run)) {
+            for attempt in self.now.runs.iter().rev().filter_map(|&(run, _)| finished(run)) {
                 ui.selectable_value(against, Against::Attempt(attempt.id), describe(attempt));
             }
         });

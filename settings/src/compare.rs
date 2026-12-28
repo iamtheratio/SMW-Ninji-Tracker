@@ -8,15 +8,13 @@ use ninji_tracker::icons::{self, IMAGE_KINDS, Icon};
 use ninji_tracker::level::{Level, SCREEN, Section};
 use ninji_tracker::overlay::{LEVEL, remove_level};
 use ninji_tracker::recording::background;
-use ninji_tracker::timeline::SlowSpots;
 use ninji_tracker::timer::clock;
 
 use crate::Window;
-use crate::theme::{ACCENT, CONTROL, INK, QUIET, SUNKEN, WHOLE, ask, display, location, room_for, row_button, section, title};
+use crate::theme::{ACCENT, CONTROL, INK, QUIET, SUNKEN, WHOLE, display, location, room_for, row_button, section, title};
 use crate::watch::pick_video;
 use crate::words::{self, failure, fill, say};
 
-const CLEARED: &str = "Clears this map and your PBs. Your next finish or recording makes the new map. Your attempts stay.";
 const LONGEST_REASON: u64 = 500;
 const TILE: f32 = 56.0;
 
@@ -51,7 +49,7 @@ impl KnownLevel {
 
     pub fn show(level: Level, name: &str, context: &egui::Context) -> Self {
         let picture = |(number, section): (usize, &Section)| {
-            let image = ColorImage::from_rgb([section.width, section.height], section.colors.as_flattened());
+            let image = ColorImage::from_rgb([section.width, section.height], section.filled_colors().as_flattened());
             context.load_texture(format!("{name}-{number}"), image, TextureOptions::LINEAR)
         };
         let pictures = level.sections.iter().enumerate().map(picture).collect();
@@ -89,7 +87,7 @@ impl Window {
         ui.add_space(14.0);
         self.choose_comparison(ui);
         self.map_progress(ui);
-        if let Some(known) = &self.level {
+        if let Some(known) = &self.now.level {
             section(ui, &fill("Finish {}", &[&clock(known.level.total)]));
             let widest = known.level.sections.iter().map(|section| section.width).max().unwrap_or(1);
             for index in 0..known.level.sections.len() {
@@ -110,12 +108,7 @@ impl Window {
                 };
                 ui.label(RichText::new(text).color(QUIET));
             });
-            ui.horizontal(|ui| {
-                self.is_new_level |= ui.button(say("Start New Level")).clicked();
-                ui.label(RichText::new(say(CLEARED)).color(QUIET));
-            });
         }
-        self.confirm_new_level(ui);
         ui.columns(2, |sides| {
             for (runner, name) in [say("Your Icon"), say("Comparison Icon")].into_iter().enumerate() {
                 section(&mut sides[runner], name);
@@ -123,19 +116,6 @@ impl Window {
             }
         });
         ui.add_space(20.0);
-    }
-
-    fn confirm_new_level(&mut self, ui: &mut Ui) {
-        if !self.is_new_level {
-            return;
-        }
-        let (name, text) = (say("Start New Level"), say("Clears this map and your PBs. Your attempts stay."));
-        let Some(confirmed) = ask(ui, name, text, name) else { return };
-        if confirmed {
-            self.start_new_level(ui.ctx());
-            self.forget_bests();
-        }
-        self.is_new_level = false;
     }
 
     pub fn map_progress(&self, ui: &mut Ui) {
@@ -163,14 +143,10 @@ impl Window {
                 self.start_study();
             }
             if chosen.is_some() && row_button(ui, say("Remove")) {
-                self.start_new_level(ui.ctx());
+                self.config.personal_best = None;
+                self.forget_level(ui.ctx());
             }
         });
-    }
-
-    fn start_new_level(&mut self, context: &egui::Context) {
-        self.config.personal_best = None;
-        self.forget_level(context);
     }
 
     fn choose_icon(&mut self, ui: &mut Ui, runner: usize) {
@@ -228,15 +204,11 @@ impl Window {
     }
 
     fn forget_level(&mut self, context: &egui::Context) {
-        self.study = None;
-        self.level = None;
+        self.clear_run();
+        self.now.level = None;
         self.config.regenerate_map = false;
-        self.spot = None;
-        self.line.clear();
-        self.runs.clear();
-        self.worst = None;
-        self.review = None;
-        self.slow = SlowSpots::default();
+        self.now.runs.clear();
+        self.now.worst = None;
         self.problem = None;
         self.restart(context);
         remove_level(&self.folder);
@@ -260,8 +232,8 @@ impl Window {
         if let Some(output) = self.study.take().and_then(|mut study| study.0.stdout.take()) {
             drop(output.take(LONGEST_REASON).read_to_string(&mut reason));
         }
-        self.level = KnownLevel::load(&self.folder, context).filter(|_| ended.success());
-        if self.level.is_none() {
+        self.now.level = KnownLevel::load(&self.folder, context).filter(|_| ended.success());
+        if self.now.level.is_none() {
             let reason = reason.trim();
             self.problem = Some(words::reason(if reason.is_empty() { "That recording could not be read." } else { reason }));
             return;

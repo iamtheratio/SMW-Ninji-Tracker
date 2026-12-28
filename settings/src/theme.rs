@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use crate::words::say;
 use eframe::egui::{
-    self, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, RichText, Sense, Stroke, TextFormat, Ui, pos2, vec2,
+    self, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, RichText, Sense, Stroke, TextFormat, Ui, Vec2,
+    pos2, vec2,
 };
 
 pub const SURFACE: Color32 = Color32::from_rgb(10, 25, 47);
@@ -21,6 +22,9 @@ const ERROR: Color32 = Color32::from_rgb(255, 138, 138);
 
 pub const WHOLE: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
 
+const POPUP_CORNER: u8 = 8;
+const BUTTON_PADDING: Vec2 = vec2(14.0, 8.0);
+const NARROWEST_MENU: f32 = 140.0;
 const HIDDEN: &str = "****************";
 const ROW: f32 = 38.0;
 const BUTTON: f32 = 96.0;
@@ -93,6 +97,8 @@ pub fn dress(context: &egui::Context) {
     visuals.panel_fill = SURFACE;
     visuals.window_fill = SUNKEN;
     visuals.window_stroke = Stroke::new(1.0, CONTROL_LIT);
+    visuals.window_corner_radius = POPUP_CORNER.into();
+    visuals.menu_corner_radius = POPUP_CORNER.into();
     visuals.extreme_bg_color = SUNKEN;
     visuals.faint_bg_color = Color32::from_rgb(16, 34, 58);
     visuals.error_fg_color = ERROR;
@@ -118,9 +124,12 @@ pub fn dress(context: &egui::Context) {
         for font in style.text_styles.values_mut() {
             font.size *= 1.2;
         }
-        style.spacing.button_padding = vec2(14.0, 8.0);
+        style.spacing.button_padding = BUTTON_PADDING;
         style.spacing.item_spacing = vec2(10.0, 8.0);
         style.spacing.slider_width = 180.0;
+        style.spacing.menu_margin = 10.into();
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
     });
 }
 
@@ -288,18 +297,37 @@ pub fn main_button_when(ui: &mut Ui, ready: bool, text: &str) -> bool {
 }
 
 pub fn ask(ui: &Ui, title: &str, text: &str, action: &str) -> Option<bool> {
-    let frame = egui::Frame::popup(ui.style()).inner_margin(24.0).corner_radius(8.0);
+    ask_with(ui, title, action, true, |ui| {
+        ui.label(RichText::new(text).color(QUIET));
+    })
+}
+
+pub fn ask_with(ui: &Ui, title: &str, action: &str, ready: bool, contents: impl FnOnce(&mut Ui)) -> Option<bool> {
+    let frame = egui::Frame::popup(ui.style()).inner_margin(24.0);
     let answer = egui::Modal::new(egui::Id::unique("question")).frame(frame).show(ui.ctx(), |ui| {
         ui.set_width(340.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.label(RichText::new(title).font(display(20.0)).color(INK));
         ui.add_space(10.0);
-        ui.label(RichText::new(text).color(QUIET));
+        contents(ui);
         ui.add_space(24.0);
-        ui.horizontal(|ui| (main_button(ui, action), ui.button(say("Cancel")).clicked())).inner
+        ui.horizontal(|ui| (main_button_when(ui, ready, action), ui.button(say("Cancel")).clicked())).inner
     });
     let (confirmed, cancelled) = answer.inner;
     (confirmed || cancelled || answer.should_close()).then_some(confirmed)
+}
+
+pub fn menu(ui: &mut Ui, name: &str, contents: impl FnOnce(&mut Ui)) {
+    let roomy = |style: &mut egui::Style| {
+        egui::containers::menu::menu_style(style);
+        style.spacing.button_padding = BUTTON_PADDING;
+        style.spacing.item_spacing.y = 2.0;
+    };
+    let config = egui::containers::menu::MenuConfig::new().style(roomy);
+    egui::containers::menu::MenuButton::new(name).config(config).ui(ui, |ui| {
+        ui.set_min_width(NARROWEST_MENU);
+        contents(ui);
+    });
 }
 
 pub fn choice(ui: &mut Ui, text: &str, selected: bool) -> bool {

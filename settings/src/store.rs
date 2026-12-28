@@ -1,3 +1,5 @@
+use std::error::Error;
+use std::fs;
 use std::path::Path;
 
 use ninji_tracker::attempts::{Ending, Outcome};
@@ -5,7 +7,7 @@ use ninji_tracker::bests::Bests;
 use ninji_tracker::control::{Ended, Reached};
 use ninji_tracker::library::Moment;
 use ninji_tracker::timer::clock;
-use rusqlite::{Connection, Result, Row, params};
+use rusqlite::{Connection, OptionalExtension, Result, Row, params};
 
 use crate::matching::Known;
 use crate::registry;
@@ -25,19 +27,39 @@ const TABLES: &str = "
         removed INTEGER NOT NULL DEFAULT 0,
         day TEXT,
         part_one INTEGER,
-        source TEXT
+        source TEXT,
+        level INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS levels (
+        id INTEGER PRIMARY KEY,
+        season INTEGER NOT NULL,
+        number INTEGER NOT NULL,
+        kept TEXT NOT NULL DEFAULT '',
+        session INTEGER REFERENCES sessions (id),
+        active INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (season, number)
     );";
 const BESTS: &str = "
     SELECT min(part_one), min(CASE WHEN finished THEN time - part_one END), min(CASE WHEN finished THEN time END)
-    FROM attempts WHERE removed = 0 AND coalesce(ended_at, 0) >= ?1";
+    FROM attempts WHERE removed = 0 AND coalesce(ended_at, 0) >= ?1 AND level IS ?2";
 const ATTEMPTS: &str = "
     SELECT id, nullif(session, 0), coalesce(strftime('%Y-%m-%d %H:%M:%S', ended_at - minutes_behind_utc * 60, 'unixepoch'), day), finished, time,
         section, screen, source, ended_at, minutes_behind_utc, part_one
-    FROM attempts WHERE removed = 0 ORDER BY coalesce(ended_at, 0), id";
+    FROM attempts WHERE removed = 0 AND level IS ?1 ORDER BY coalesce(ended_at, 0), id";
 const KNOWN: &str = "
     SELECT id, finished, time, part_one, ended_at, removed FROM attempts WHERE ended_at IS NOT NULL ORDER BY ended_at, id";
 const BEHIND_UTC: &str = "SELECT (?1 - strftime('%s', ?1, 'unixepoch', 'localtime')) / 60";
 const FROM_RECORDINGS: i64 = 0;
+const BACKUP: &str = "attempts-before-levels.db";
+const FIRST_LEVEL: (u32, u32) = (8, 1);
+const SECOND_LEVEL: (u32, u32) = (8, 2);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LevelName {
+    pub id: i64,
+    pub season: u32,
+    pub number: u32,
+}
 
 pub const COLUMNS: [&str; 11] =
     ["Attempt", "Session", "Date", "Result", "P1", "P2", "Timer", "Frames", "Section", "Screen", "Played On"];
@@ -114,6 +136,24 @@ pub struct Store {
     connection: Connection,
     session: i64,
     minutes_behind_utc: i32,
+    level: Option<i64>,
+}
+
+fn has_column(connection: &Connection, name: &str) -> Result<bool> {
+    let query = "SELECT count(*) > 0 FROM pragma_table_info('attempts') WHERE name = ?1";
+    connection.query_row(query, [name], |row| row.get(0))
+}
+
+fn back_up(connection: &Connection, file: &Path) -> std::result::Result<(), Box<dyn Error>> {
+    let backup = file.with_file_name(BACKUP);
+    if backup.exists() || !has_column(connection, "id")? || has_column(connection, "level")? {
+        return Ok(());
+    }
+    let draft = backup.with_extension("tmp");
+    drop(fs::remove_file(&draft));
+    connection.execute("VACUUM INTO ?1", [draft.to_string_lossy()])?;
+    fs::rename(draft, backup)?;
+    Ok(())
 }
 
 fn minutes_behind_utc() -> Option<i32> {
@@ -126,8 +166,10 @@ fn read_bias(text: &str) -> Option<i32> {
 }
 
 impl Store {
-    pub fn open(file: &Path) -> Result<Self> {
-        Self::prepare(Connection::open(file)?, minutes_behind_utc().unwrap_or(0))
+    pub fn open(file: &Path) -> std::result::Result<Self, Box<dyn Error>> {
+        let connection = Connection::open(file)?;
+        back_up(&connection, file)?;
+        Ok(Self::prepare(connection, minutes_behind_utc().unwrap_or(0))?)
     }
 
     fn prepare(connection: Connection, minutes_behind_utc: i32) -> Result<Self> {
@@ -136,14 +178,15 @@ impl Store {
             ("day", "ALTER TABLE attempts ADD COLUMN day TEXT"),
             ("part_one", "ALTER TABLE attempts ADD COLUMN part_one INTEGER"),
             ("source", "ALTER TABLE attempts ADD COLUMN source TEXT"),
+            ("level", "ALTER TABLE attempts ADD COLUMN level INTEGER"),
         ] {
-            let has_column = "SELECT count(*) FROM pragma_table_info('attempts') WHERE name = ?1";
-            if connection.query_row(has_column, [name], |row| row.get::<_, i64>(0))? == 0 {
+            if !has_column(&connection, name)? {
                 connection.execute_batch(added)?;
             }
         }
+        connection.execute_batch("CREATE INDEX IF NOT EXISTS attempts_of_level ON attempts (level)")?;
         let latest: Option<i64> = connection.query_row("SELECT max(id) FROM sessions", [], |row| row.get(0))?;
-        let mut store = Self { connection, session: latest.unwrap_or(0), minutes_behind_utc };
+        let mut store = Self { connection, session: latest.unwrap_or(0), minutes_behind_utc, level: None };
         if latest.is_none() {
             store.start_session()?;
         }
@@ -154,6 +197,65 @@ impl Store {
         self.session
     }
 
+    pub fn use_level(&mut self, level: Option<i64>) -> Result<bool> {
+        self.level = level;
+        let query = "SELECT session FROM levels WHERE id = ?1";
+        let last: Option<i64> = self.connection.query_row(query, [level], |row| row.get(0)).optional()?.flatten();
+        self.session = last.unwrap_or(self.session);
+        let marked = "UPDATE levels SET active = id = ?1 WHERE EXISTS (SELECT 1 FROM levels WHERE id = ?1)";
+        self.connection.execute(marked, [level])?;
+        Ok(last.is_some())
+    }
+
+    pub fn active_level(&self) -> Result<Option<i64>> {
+        let query = "SELECT id FROM levels ORDER BY active DESC, id DESC LIMIT 1";
+        self.connection.query_row(query, [], |row| row.get(0)).optional()
+    }
+
+    pub fn levels(&self) -> Result<Vec<LevelName>> {
+        let read = |row: &Row| Ok(LevelName { id: row.get(0)?, season: row.get(1)?, number: row.get(2)? });
+        let query = "SELECT id, season, number FROM levels ORDER BY season DESC, number DESC";
+        self.connection.prepare(query)?.query_map([], read)?.collect()
+    }
+
+    pub fn add_level(&self, season: u32, number: u32) -> Result<i64> {
+        self.connection.execute("INSERT INTO levels (season, number) VALUES (?1, ?2)", [season, number])?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    pub fn number_level(&self, level: i64, season: u32, number: u32) -> Result<()> {
+        self.connection.execute("UPDATE levels SET season = ?2, number = ?3 WHERE id = ?1", params![level, season, number])?;
+        Ok(())
+    }
+
+    pub fn keep_level(&self, level: i64, lines: &str) -> Result<()> {
+        let kept = "UPDATE levels SET kept = ?2, session = ?3 WHERE id = ?1";
+        self.connection.execute(kept, params![level, lines, self.session])?;
+        Ok(())
+    }
+
+    pub fn kept_level(&self, level: i64) -> Result<String> {
+        self.connection.query_row("SELECT kept FROM levels WHERE id = ?1", [level], |row| row.get(0))
+    }
+
+    pub fn sort_into_levels(&self, since: i64, is_sure: bool) -> Result<(i64, bool)> {
+        let all_or_none = self.connection.unchecked_transaction()?;
+        let pressed = "
+            SELECT count(*) > 0 AND coalesce(max(ended_at), 0) <> ?1 - 1 AND (?2 OR (
+                max(finished) AND EXISTS (SELECT 1 FROM attempts WHERE finished AND ended_at >= ?1)))
+            FROM attempts WHERE coalesce(ended_at, 0) < ?1";
+        let was_pressed = since > 0 && self.connection.query_row(pressed, params![since, is_sure], |row| row.get(0))?;
+        let (season, number) = if self.is_empty()? { SECOND_LEVEL } else { FIRST_LEVEL };
+        let mut level = self.add_level(season, number)?;
+        self.connection.execute("UPDATE attempts SET level = ?1", [level])?;
+        if was_pressed {
+            level = self.add_level(SECOND_LEVEL.0, SECOND_LEVEL.1)?;
+            self.connection.execute("UPDATE attempts SET level = ?1 WHERE coalesce(ended_at, 0) >= ?2", [level, since])?;
+        }
+        all_or_none.commit()?;
+        Ok((level, was_pressed))
+    }
+
     pub fn is_empty(&self) -> Result<bool> {
         self.connection.query_row("SELECT NOT EXISTS (SELECT 1 FROM attempts)", [], |row| row.get(0))
     }
@@ -161,6 +263,7 @@ impl Store {
     pub fn start_session(&mut self) -> Result<()> {
         self.connection.execute("INSERT INTO sessions DEFAULT VALUES", [])?;
         self.session = self.connection.last_insert_rowid();
+        self.connection.execute("UPDATE levels SET session = ?2 WHERE id = ?1", params![self.level, self.session])?;
         Ok(())
     }
 
@@ -208,9 +311,9 @@ impl Store {
         let finished = outcome == Outcome::Finished;
         let (section, screen) = reached.map(|reached| (reached.section, reached.screen)).unzip();
         self.connection.execute(
-            "INSERT INTO attempts (session, ended_at, minutes_behind_utc, finished, time, section, screen, part_one, source)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![session, ended_at, behind_utc, finished, time, section, screen, part_one, source],
+            "INSERT INTO attempts (session, ended_at, minutes_behind_utc, finished, time, section, screen, part_one, source, level)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![session, ended_at, behind_utc, finished, time, section, screen, part_one, source, self.level],
         )?;
         Ok(self.connection.last_insert_rowid())
     }
@@ -238,11 +341,11 @@ impl Store {
     }
 
     pub fn bests(&self, since: i64) -> Result<Bests> {
-        self.connection.query_row(BESTS, [since], |row| Ok([row.get(0)?, row.get(1)?, None, row.get(2)?]))
+        self.connection.query_row(BESTS, params![since, self.level], |row| Ok([row.get(0)?, row.get(1)?, None, row.get(2)?]))
     }
 
     pub fn attempts(&self) -> Result<Vec<Attempt>> {
-        self.connection.prepare(ATTEMPTS)?.query_map([], read)?.collect()
+        self.connection.prepare(ATTEMPTS)?.query_map([self.level], read)?.collect()
     }
 }
 
@@ -340,7 +443,8 @@ mod tests {
     fn recorded_attempts_stay_out_of_the_live_session() {
         let store = store();
         store.add(ended(Outcome::Finished, 2966, Some(1370)), Some(1_798_300_000), None).unwrap();
-        let recorded = Recorded { ended: ended(Outcome::Finished, 2960, Some(1362)), ended_at: Some(1_798_200_000), untimed: None };
+        let recorded =
+            Recorded { ended: ended(Outcome::Finished, 2960, Some(1362)), ended_at: Some(1_798_200_000), untimed: None };
         assert_eq!(store.add_recorded([recorded].into_iter()).unwrap(), [2]);
         let attempts = store.attempts().unwrap();
         assert_eq!(attempts.iter().map(|attempt| (attempt.id, attempt.session)).collect::<Vec<_>>(), [(2, None), (1, Some(1))]);
@@ -354,7 +458,8 @@ mod tests {
         let store = store();
         let by_hand = Ended { outcome: Outcome::Finished, time: None, part_one: None, reached: None };
         let attempt = store.add(by_hand, Some(1_798_300_000), None).unwrap();
-        let recorded = Recorded { ended: ended(Outcome::Finished, 2960, Some(1362)), ended_at: Some(1_798_299_970), untimed: Some(attempt) };
+        let recorded =
+            Recorded { ended: ended(Outcome::Finished, 2960, Some(1362)), ended_at: Some(1_798_299_970), untimed: Some(attempt) };
         assert_eq!(store.add_recorded([recorded].into_iter()).unwrap(), [attempt]);
         store.set_removed(attempt, true).unwrap();
         let known = store.known().unwrap();
@@ -379,7 +484,10 @@ mod tests {
     #[test]
     fn older_attempts_get_the_day_they_were_saved() {
         let connection = Connection::open_in_memory().unwrap();
-        let older = TABLES.replace("DEFAULT 0,\n        day TEXT,\n        part_one INTEGER,\n        source TEXT", "DEFAULT 0");
+        let older = TABLES.replace(
+            "DEFAULT 0,\n        day TEXT,\n        part_one INTEGER,\n        source TEXT,\n        level INTEGER",
+            "DEFAULT 0",
+        );
         assert_ne!(older, TABLES);
         connection.execute_batch(&older).unwrap();
         let store = Store::prepare(connection, 300).unwrap();
@@ -404,6 +512,89 @@ mod tests {
         assert_eq!(store.bests(1).unwrap(), [None; 4]);
         store.set_removed(4, true).unwrap();
         assert_eq!(store.bests(0).unwrap(), [Some(1370), Some(1784), None, Some(2900)]);
+    }
+
+    #[test]
+    fn attempts_from_before_levels_move_into_the_first_one() {
+        let mut store = store();
+        store.add(ended(Outcome::Finished, 2966, Some(1370)), Some(1_798_300_000), None).unwrap();
+        store.add(ended(Outcome::Failed, 104, None), None, None).unwrap();
+        let (level, _) = store.sort_into_levels(1_798_300_001, true).unwrap();
+        assert_eq!(store.levels().unwrap(), [LevelName { id: level, season: 8, number: 1 }]);
+        assert!(store.attempts().unwrap().is_empty());
+        store.use_level(Some(level)).unwrap();
+        assert_eq!(store.attempts().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_level_started_before_the_update_keeps_its_own_attempts() {
+        let mut store = store();
+        store.add(ended(Outcome::Finished, 2966, Some(1370)), Some(1_798_300_000), None).unwrap();
+        store.add(ended(Outcome::Finished, 4100, Some(2000)), Some(1_798_400_000), None).unwrap();
+        let (level, was_pressed) = store.sort_into_levels(1_798_350_000, false).unwrap();
+        assert!(was_pressed);
+        let levels = store.levels().unwrap();
+        assert_eq!(levels.iter().map(|level| (level.season, level.number)).collect::<Vec<_>>(), [(8, 2), (8, 1)]);
+        assert_eq!(levels[0].id, level);
+        for (level, best) in [(level, 4100), (levels[1].id, 2966)] {
+            store.use_level(Some(level)).unwrap();
+            assert_eq!(store.bests(0).unwrap()[3], Some(best));
+        }
+    }
+
+    #[test]
+    fn a_guessed_start_does_not_split_one_level() {
+        for (is_sure, levels) in [(false, 1), (true, 2)] {
+            let store = store();
+            store.add(ended(Outcome::Failed, 900, None), Some(1_798_300_000), None).unwrap();
+            assert_eq!(store.sort_into_levels(1_798_350_000, is_sure).unwrap().1, is_sure);
+            assert_eq!(store.levels().unwrap().len(), levels);
+        }
+    }
+
+    #[test]
+    fn each_level_keeps_its_own_attempts_and_lines() {
+        let mut store = store();
+        let (one, two) = (store.sort_into_levels(0, false).unwrap().0, store.add_level(9, 1).unwrap());
+        assert!(store.add_level(9, 1).is_err());
+        for (level, time) in [(one, 2966), (two, 3500)] {
+            store.use_level(Some(level)).unwrap();
+            store.add(ended(Outcome::Finished, time, None), None, None).unwrap();
+        }
+        assert_eq!(store.bests(0).unwrap()[3], Some(3500));
+        store.keep_level(one, "full-run-pb=2950\n").unwrap();
+        assert_eq!(
+            (store.kept_level(one).unwrap().as_str(), store.kept_level(two).unwrap().as_str()),
+            ("full-run-pb=2950\n", "")
+        );
+        let first_session = store.session();
+        store.use_level(Some(two)).unwrap();
+        store.start_session().unwrap();
+        assert!(store.use_level(Some(one)).unwrap() && store.session() == first_session);
+        assert!(store.use_level(Some(two)).unwrap() && store.session() != first_session);
+        store.number_level(two, 9, 2).unwrap();
+        assert_eq!(store.levels().unwrap()[0], LevelName { id: two, season: 9, number: 2 });
+    }
+
+    #[test]
+    fn an_older_file_is_backed_up_once_before_it_changes() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/levels-test");
+        drop(fs::remove_dir_all(&folder));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("attempts.db");
+        let connection = Connection::open(&file).unwrap();
+        connection.execute_batch(&TABLES.replace("source TEXT,\n        level INTEGER", "source TEXT")).unwrap();
+        let old = "INSERT INTO sessions VALUES (1); INSERT INTO attempts (session, minutes_behind_utc, finished, time) VALUES (1, 300, 1, 2966)";
+        connection.execute_batch(old).unwrap();
+        drop(connection);
+        for _ in 0..2 {
+            assert_eq!(Store::open(&file).unwrap().attempts().unwrap().len(), 1);
+        }
+        let backup = Connection::open(folder.join(BACKUP)).unwrap();
+        assert!(!has_column(&backup, "level").unwrap());
+        assert_eq!(backup.query_row("SELECT time FROM attempts", [], |row| row.get::<_, i64>(0)).unwrap(), 2966);
+        drop(backup);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

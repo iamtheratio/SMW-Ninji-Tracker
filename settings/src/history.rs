@@ -9,9 +9,7 @@ use ninji_tracker::timer::clock;
 
 use crate::Window;
 use crate::store::{self, Attempt, Format};
-use crate::theme::{
-    ACCENT, INK, QUIET, SUNKEN, ask, choice, compare_button, title, trash_button, view_button,
-};
+use crate::theme::{ACCENT, INK, QUIET, SUNKEN, ask, choice, compare_button, menu, title, trash_button, view_button};
 use crate::words::{failure, fill, say};
 
 const NEEDS_MAP: &str = "Finish a run first, so the app has a map of this level.";
@@ -103,7 +101,7 @@ impl Window {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.menu_button(say("Export"), |ui| {
+                menu(ui, say("Export"), |ui| {
                     for (label, format, ending) in
                         [(say("Text"), Format::Text, "txt"), ("CSV", Format::Csv, "csv"), ("JSON", Format::Json, "json")]
                     {
@@ -117,10 +115,10 @@ impl Window {
                 if import.clicked() {
                     self.choose_import(ui.ctx());
                 }
-                if self.level.is_none() {
+                if self.now.level.is_none() {
                     import.on_disabled_hover_text(say(NEEDS_MAP));
                 }
-                ui.menu_button(say("Add Missed"), |ui| {
+                menu(ui, say("Add Missed"), |ui| {
                     for outcome in [Outcome::Failed, Outcome::Finished] {
                         if ui.button(say(store::result(outcome))).clicked() {
                             ui.close();
@@ -149,7 +147,7 @@ impl Window {
         let wanted = |attempt: &&Attempt| {
             outcome.is_none_or(|outcome| attempt.outcome == outcome) && (!this_session || attempt.session == session)
         };
-        self.attempts.iter().filter(wanted).collect()
+        self.now.attempts.iter().filter(wanted).collect()
     }
 
     fn table(&mut self, ui: &mut Ui) {
@@ -198,7 +196,7 @@ impl Window {
                     }
                     if attempt.outcome == Outcome::Finished {
                         let chosen = compared == Some(attempt.id);
-                        let is_saved = self.runs.iter().any(|&(run, _)| run == attempt.id);
+                        let is_saved = self.now.runs.iter().any(|&(run, _)| run == attempt.id);
                         let name = if chosen { say("Comparing") } else { say("Compare") };
                         let button = ui.add_enabled(is_saved, |ui: &mut Ui| compare_button(ui, name, chosen));
                         if button.on_disabled_hover_text(say("The path of this run wasn't saved on the current map.")).clicked() {
@@ -242,7 +240,7 @@ impl Window {
             let Attempt { outcome, time, .. } = *attempt;
             self.send(if removed { Command::Remove(outcome, time) } else { Command::Add(outcome, time) });
         }
-        let live = self.attempts.iter().filter(|attempt| attempt.session.is_some());
+        let live = self.now.attempts.iter().filter(|attempt| attempt.session.is_some());
         if removed && live.map(|attempt| attempt.id).max() == Some(attempt.id) {
             self.records = Records::default();
         }

@@ -67,9 +67,6 @@ Deine Versuche können nicht gespeichert werden: {}
 Your attempts could not be read: {}
 Deine Versuche konnten nicht gelesen werden: {}
 
-Your best times could not be read: {}
-Deine Bestzeiten konnten nicht gelesen werden: {}
-
 An attempt could not be saved: {}
 Ein Versuch konnte nicht gespeichert werden: {}
 
@@ -244,8 +241,8 @@ deine Aufnahme
 Your {} PB has no saved run, so you're racing {} until you beat it.
 Zu deiner PB von {} gibt es keinen gespeicherten Run. Bis du sie schlägst, vergleichst du dich hiermit: {}.
 
-Your finish didn't match this map, so the map wasn't changed. Press Start New Level on the Compare page to start over.
-Dein beendeter Run passte nicht zu dieser Karte, deshalb wurde sie nicht geändert. Klicke auf der Seite Vergleich auf „Neues Level starten“, um neu zu beginnen.
+Your finish didn't match this map, so the map wasn't changed. Press New Level on the Live page to start over.
+Dein beendeter Run passte nicht zu dieser Karte, deshalb wurde sie nicht geändert. Klicke auf der Seite Live auf „Neues Level“, um neu zu beginnen.
 
 That run could not be saved: {}
 Dieser Run konnte nicht gespeichert werden: {}
@@ -273,9 +270,6 @@ Karte falsch? Dein nächster beendeter Run erstellt eine neue. Versuche und Verg
 
 Start New Level
 Neues Level starten
-
-Clears this map and your PBs. Your next finish or recording makes the new map. Your attempts stay.
-Löscht diese Karte und deine PBs. Dein nächster beendeter Run oder deine nächste Aufnahme erstellt die neue Karte. Deine Versuche bleiben.
 
 Your Icon
 Dein Icon
@@ -322,14 +316,8 @@ Tode + Resets
 Finishes
 Geschafft
 
-Best Tracked Finish
-Beste erfasste Zeit
-
 Time Played
 Spielzeit
-
-None
-Keine
 
 Attempts by Time
 Versuche nach Zeit
@@ -368,7 +356,7 @@ Pause Counting
 Zählen pausieren
 
 All Results
-Alle Ergebnisse
+Alle
 
 All Sessions
 Alle Sessions
@@ -474,6 +462,27 @@ Verglichen mit {}
 
 Slow Spots
 Langsame Stellen
+
+Slow Spots, Last {} Finishes
+Langsame Stellen, letzte {} Runs
+
+{} of {}
+{} von {}
+
+P1 {}, P2 {}
+P1 {}, P2 {}
+
+Attempt {}
+Versuch {}
+
+Finishes Over Time
+Beendete Runs im Verlauf
+
+PB
+PB
+
+Deaths + Resets by Screen
+Tode + Resets nach Screen
 
 This attempt ended too early to compare.
 Dieser Versuch endete zu früh für einen Vergleich.
@@ -622,9 +631,6 @@ Persönliche Bestzeiten
 Import
 Importieren
 
-Clears this map and your PBs. Your attempts stay.
-Löscht diese Karte und deine PBs. Deine Versuche bleiben.
-
 Finish a run first, so the app has a map of this level.
 Beende zuerst einen Run, damit die App eine Karte dieses Levels hat.
 
@@ -753,3 +759,36 @@ Pfad anzeigen
 
 Hide Location
 Pfad verbergen
+
+Season {}, Level {}
+Season {}, Level {}
+
+Season
+Season
+
+Level
+Level
+
+New Level
+Neues Level
+
+Change Number
+Nummer ändern
+
+Save
+Speichern
+
+Go Back to This Level
+Zu diesem Level zurück
+
+Your levels could not be read: {}
+Deine Level konnten nicht gelesen werden: {}
+
+The level could not be changed: {}
+Das Level konnte nicht gewechselt werden: {}
+
+The map of this level could not be opened: {}
+Die Karte dieses Levels konnte nicht geöffnet werden: {}
+
+Your best times could not be read: {}
+Deine Bestzeiten konnten nicht gelesen werden: {}

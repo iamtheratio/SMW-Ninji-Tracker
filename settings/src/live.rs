@@ -1,12 +1,12 @@
-use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Rect, Sense, Ui, pos2, vec2};
 use ninji_tracker::attempts::Outcome;
 use ninji_tracker::control::Command;
 use ninji_tracker::look::BESTS;
-use ninji_tracker::timer::clock;
 
 use crate::overlay::GOLD;
+use crate::stats::stats_row;
 use crate::store::{Attempt, shown};
-use crate::theme::{ACCENT, CONTROL_LIT, INK, QUIET, SUNKEN, display, duration, main_button, section, title};
+use crate::theme::{ACCENT, CONTROL_LIT, INK, QUIET, SUNKEN, duration, main_button, section, title};
 use crate::words::{fill, say};
 use crate::{Page, Window};
 
@@ -14,6 +14,7 @@ const SECONDS: usize = 40;
 const CHART_HEIGHT: f32 = 320.0;
 const TALLEST_BRICK: f32 = 20.0;
 const FAILED: Color32 = QUIET;
+const ABOVE_AND_BELOW: f32 = 142.0;
 
 struct Column {
     failed: usize,
@@ -66,7 +67,7 @@ fn brick_chart(ui: &mut Ui, columns: &[Column]) {
     painter.line_segment([pos2(left, ground), pos2(rect.right() - 24.0, ground)], (1.0, CONTROL_LIT));
     if let Some(pointer) = response.hover_pos().filter(|pointer| pointer.x >= left) {
         let second = (((pointer.x - left) / step) as usize).min(SECONDS - 1);
-        response.on_hover_text(summary(second, &columns[second]));
+        response.on_hover_text_at_pointer(summary(second, &columns[second]));
     }
 }
 
@@ -77,39 +78,34 @@ pub fn key(ui: &mut Ui, color: Color32, label: &str) {
     ui.add_space(12.0);
 }
 
-fn stat(ui: &mut Ui, label: &str, value: &str, color: Color32) {
-    ui.vertical(|ui| {
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        ui.label(RichText::new(value).font(display(38.0)).color(color));
-        ui.label(label);
-    });
-}
-
 impl Window {
     pub fn live(&mut self, ui: &mut Ui) {
+        let viewport = ui.clip_rect().height();
         ui.horizontal(|ui| {
             title(ui, say("Live"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.session_buttons(ui));
         });
+        self.show_level_form(ui);
         let counts = self.counts;
         ui.add_space(8.0);
         let (bests, golden) = (self.bests(), self.records.golden());
-        egui::Grid::new("stats").spacing([36.0, 16.0]).show(ui, |ui| {
-            for (index, label) in BESTS.into_iter().enumerate() {
-                let time = shown(bests[index]);
-                stat(ui, say(label), &time, if golden[index] { GOLD } else { INK });
-            }
-            ui.end_row();
-            stat(ui, say("Attempts"), &counts.attempts.to_string(), INK);
-            stat(ui, say("Death + Resets"), &counts.failed.to_string(), INK);
-            stat(ui, say("Finishes"), &counts.finished.to_string(), INK);
-            stat(ui, say("Best Tracked Finish"), &counts.best.map_or_else(|| say("None").to_owned(), clock), INK);
-            stat(ui, say("Time Played"), &duration(counts.played_seconds), INK);
-        });
+        self.pace_chart(ui, viewport - ABOVE_AND_BELOW);
+        ui.add_space(12.0);
+        let best = |(index, label)| (say(label), shown(bests[index]), if golden[index] { GOLD } else { INK });
+        let mut stats: Vec<_> = BESTS.into_iter().enumerate().map(best).collect();
+        stats.extend([
+            (say("Attempts"), counts.attempts.to_string(), INK),
+            (say("Death + Resets"), counts.failed.to_string(), INK),
+            (say("Finishes"), counts.finished.to_string(), INK),
+            (say("Time Played"), duration(counts.played_seconds), INK),
+        ]);
+        stats_row(ui, &stats, BESTS.len());
+        self.stats(ui);
 
         section(ui, say("Attempts by Time"));
         let session = self.session();
-        brick_chart(ui, &columns(self.attempts.iter().filter(|attempt| attempt.session == session)));
+        let shown = self.now.attempts.iter().filter(|attempt| attempt.session == session);
+        brick_chart(ui, &columns(shown));
         ui.horizontal(|ui| {
             key(ui, FAILED, say("Death or Reset"));
             key(ui, ACCENT, say("Finish"));
@@ -117,6 +113,9 @@ impl Window {
     }
 
     fn session_buttons(&mut self, ui: &mut Ui) {
+        if !self.confirming {
+            self.level_button(ui, say("New Level"), true);
+        }
         let Some(report) = self.report else { return };
         if self.confirming {
             if ui.button(say("Cancel")).clicked() {
@@ -130,8 +129,8 @@ impl Window {
             return;
         }
         self.confirming = ui.button(say("New Session")).clicked();
-        let latest = self.attempts.iter().rev().map(|attempt| attempt.id).find(|attempt| self.viewable.contains(attempt));
-        if let Some(latest) = latest.filter(|_| self.level.is_some() && ui.button(say("Last Run")).clicked()) {
+        let latest = self.now.attempts.iter().rev().map(|attempt| attempt.id).find(|attempt| self.viewable.contains(attempt));
+        if let Some(latest) = latest.filter(|_| self.now.level.is_some() && ui.button(say("Last Run")).clicked()) {
             self.page = Page::Attempts;
             self.open_review(latest);
         }

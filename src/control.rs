@@ -191,6 +191,7 @@ pub enum Message {
     Slow(SlowSpots),
     Kept(u32),
     Map,
+    Gone,
     Regenerated(bool),
 }
 
@@ -222,10 +223,14 @@ impl Message {
     }
 
     pub const MAP: &str = "map";
+    pub const GONE: &str = "gone";
 
     pub fn read(line: &str) -> Option<Self> {
         if line == Self::MAP {
             return Some(Self::Map);
+        }
+        if line == Self::GONE {
+            return Some(Self::Gone);
         }
         if let Some(is_same_level) = line.strip_prefix("regenerated,") {
             return Some(Self::Regenerated(is_same_level == "1"));

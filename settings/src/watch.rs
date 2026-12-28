@@ -489,8 +489,7 @@ pub fn pick_video(folder: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn summary(attempt: &Attempt) -> String {
-    let [part_one, part_two, total] =
-        [attempt.part_one, attempt.part_two(), attempt.time].map(shown);
+    let [part_one, part_two, total] = [attempt.part_one, attempt.part_two(), attempt.time].map(shown);
     let result = say(if attempt.outcome == Outcome::Finished { "Finished" } else { result(attempt.outcome) });
     fill("Attempt {}: (P1: {}, P2: {}, Total: {}) - {}", &[&attempt.id, &part_one, &part_two, &total, &result])
 }
@@ -554,8 +553,8 @@ impl Window {
     }
 
     fn watchable(&self) -> Vec<&Attempt> {
-        let has_map = self.level.is_some();
-        self.attempts.iter().filter(|attempt| is_finish(attempt) || (has_map && is_watchable(attempt))).collect()
+        let has_map = self.now.level.is_some();
+        self.now.attempts.iter().filter(|attempt| is_finish(attempt) || (has_map && is_watchable(attempt))).collect()
     }
 
     fn explain_attempts(&mut self, ui: &mut Ui) {
@@ -585,14 +584,14 @@ impl Window {
     }
 
     fn prepare_watch(&mut self, context: &egui::Context) {
-        let level = self.level.as_ref().map(|known| known.recorded.key());
+        let level = self.now.level.as_ref().map(|known| known.recorded.key());
         if !self.watch.is_ready {
             self.watch.is_ready = true;
             self.watch.speed = self.config.playback_speed;
             self.watch.level = level;
             let (section, screen) = self.config.watch_from;
             self.watch.wanted = Start { section, screen };
-            self.watch.sides[0].attempt = self.attempts.iter().rfind(is_finish).map(|attempt| attempt.id);
+            self.watch.sides[0].attempt = self.now.attempts.iter().rfind(is_finish).map(|attempt| attempt.id);
             if let Some(watched) = &self.config.watched {
                 self.watch.sides.iter_mut().zip(watched).for_each(|(side, watched)| side.choose(watched));
             } else if self.config.personal_best.is_some() {
@@ -608,7 +607,7 @@ impl Window {
             if side.loaded.is_some() || side.reading.is_some() || side.problem.is_some() {
                 continue;
             }
-            let map = self.level.is_some().then(|| self.folder.join(LEVEL));
+            let map = self.now.level.is_some().then(|| self.folder.join(LEVEL));
             self.read_run(index, map, context);
         }
     }
@@ -617,7 +616,7 @@ impl Window {
         let side = &self.watch.sides[index];
         let picked = side.attempt.filter(|_| side.kind == Kind::Attempt);
         let is_current = map.as_ref() == Some(&self.folder.join(LEVEL));
-        let level = self.level.as_ref().filter(|_| is_current).map(|known| known.recorded.key());
+        let level = self.now.level.as_ref().filter(|_| is_current).map(|known| known.recorded.key());
         let remember = picked.zip(level).map(|(attempt, level)| (found_folder(&self.folder, attempt), level));
         let found = remember.clone().and_then(|(folder, level)| Replay::recall(&folder, level).zip(Some(folder)));
         if let Some(((replay, video), folder)) = found {
@@ -634,7 +633,7 @@ impl Window {
                 Reading::start(&self.program, "replay", &[ffmpeg.as_ref(), video.as_ref(), folder.as_ref()], map, None, None)
             }
             (Kind::Attempt, _, Some(recordings)) => {
-                let attempt = self.attempts.iter().find(|attempt| Some(attempt.id) == side.attempt);
+                let attempt = self.now.attempts.iter().find(|attempt| Some(attempt.id) == side.attempt);
                 let Some((ended, time)) = attempt.and_then(|attempt| attempt.ended.zip(attempt.time)) else { return };
                 let is_finish = attempt.as_ref().is_some_and(is_finish);
                 let run = format!("{},{},{time},{}", ended.unix, ended.minutes_behind_utc, u8::from(is_finish));
@@ -690,12 +689,12 @@ impl Window {
         let own_map = replay.has_own_map().then(|| folder.join(RUN));
         let known = match &own_map {
             Some(_) => Some(Rc::new(KnownLevel::show(replay.run.clone(), &format!("watch-{index}"), context))),
-            None => self.level.clone().map(Rc::new),
+            None => self.now.level.clone().map(Rc::new),
         };
         let map = own_map.or_else(|| asked_for.clone()).unwrap_or_default();
         let Replay { run, timeline, place } = replay;
         let side = &mut self.watch.sides[index];
-        let picked = self.attempts.iter().find(|attempt| side.kind == Kind::Attempt && Some(attempt.id) == side.attempt);
+        let picked = self.now.attempts.iter().find(|attempt| side.kind == Kind::Attempt && Some(attempt.id) == side.attempt);
         let is_finish = picked.is_none_or(|attempt| attempt.outcome == Outcome::Finished);
         side.loaded = Some(Loaded { run, timeline, video, place, known, map, asked_for, is_finish });
         self.share_map(context);
@@ -721,7 +720,7 @@ impl Window {
             let side = &self.watch.sides[index];
             (side.kind, side.attempt, side.file.clone())
         };
-        let has_map = self.level.is_some();
+        let has_map = self.now.level.is_some();
         let has_folder = self.config.recordings.is_some();
         let watchable: Vec<Attempt> = self.watchable().into_iter().cloned().collect();
         let other = self.watch.sides[1 - index].attempt;

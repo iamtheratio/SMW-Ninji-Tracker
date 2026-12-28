@@ -1,17 +1,16 @@
 use std::time::SystemTime;
 
 use eframe::egui::{self, RichText, Ui};
-use ninji_tracker::bests::{self, Bests, FULL_RUN, Origin, PART_ONE, PART_TWO, Records};
+use ninji_tracker::bests::{Bests, FULL_RUN, Origin, PART_ONE, PART_TWO, Records};
 use ninji_tracker::config::read_time;
 use ninji_tracker::look::BESTS;
-use ninji_tracker::timer::clock;
 
 use crate::store::{Attempt, MISSED, shown};
-use crate::theme::{QUIET, section};
+use crate::theme::{INK, QUIET, display, row};
 use crate::words::{failure, say};
 use crate::{Window, unix_seconds};
 
-const TYPED: [usize; 3] = [PART_ONE, PART_TWO, FULL_RUN];
+pub const TYPED: [usize; 3] = [PART_ONE, PART_TWO, FULL_RUN];
 const TIME_WIDTH: f32 = 84.0;
 
 fn still_needed(typed: Bests, has_game: bool, saved: Bests) -> Bests {
@@ -24,57 +23,41 @@ impl Window {
     }
 
     pub fn known_bests(&self) -> Bests {
-        bests::known(self.found_bests(self.config.bests_from.unwrap_or_default()), self.config.bests, self.later_bests)
-    }
-
-    fn found_bests(&self, origin: Origin) -> Bests {
-        origin.bests(self.config.game_bests, self.tracked_bests)
+        self.now.known_bests(&self.config)
     }
 
     pub fn settle_bests(&mut self) {
         if self.config.bests_from.is_none() {
             self.config.bests_since = self.level_began();
             self.load_attempts();
-            self.config.bests = still_needed(self.config.bests, self.config.game_bests.is_some(), self.tracked_bests);
+            self.config.bests = still_needed(self.config.bests, self.config.game_bests.is_some(), self.now.tracked_bests);
             self.config.bests_from = Some(Origin::default());
         }
-        self.typed_bests = self.config.bests.map(|best| best.map(clock).unwrap_or_default());
+        self.now.show_typed_bests(&self.config);
     }
 
     fn level_began(&self) -> i64 {
-        if self.level.is_none() {
+        if self.now.level.is_none() {
             let now = unix_seconds(SystemTime::now()).filter(|_| self.config.game_bests.is_some());
             return now.unwrap_or(self.config.bests_since);
         }
-        let is_from_here = |attempt: &&Attempt| self.runs.iter().any(|&(run, _)| run == attempt.id);
-        let earlier = self.attempts.iter().take_while(|attempt| !is_from_here(attempt));
-        let from_another_level = earlier.filter(|attempt| self.fitting.is_from_another_level(attempt.id)).last();
+        let is_from_here = |attempt: &&Attempt| self.now.runs.iter().any(|&(run, _)| run == attempt.id);
+        let earlier = self.now.attempts.iter().take_while(|attempt| !is_from_here(attempt));
+        let from_another_level = earlier.filter(|attempt| self.now.fitting.is_from_another_level(attempt.id)).last();
         from_another_level.and_then(|attempt| attempt.ended).map_or(self.config.bests_since, |ended| ended.unix + 1)
     }
 
-    pub fn load_later_bests(&mut self) {
-        self.later_bests = [None; 4];
-        let Some(store) = &self.store else { return };
-        for index in TYPED.into_iter().filter(|&index| self.config.bests[index].is_some()) {
-            match store.bests(self.config.bests_since.max(self.config.typed_at[index])) {
-                Ok(bests) => self.later_bests[index] = bests[index],
-                Err(error) => self.problem = Some(failure("Your best times could not be read: {}", &error)),
-            }
-        }
-    }
-
-    pub fn forget_bests(&mut self) {
-        self.config.bests_since = unix_seconds(SystemTime::now()).unwrap_or(self.config.bests_since);
-        self.config.old_game_bests = self.game_seen.take().or(self.config.game_bests);
-        self.config.game_bests = None;
-        self.config.bests = [None; 4];
-        self.typed_bests = Default::default();
-        self.records = Records::default();
-        self.load_attempts();
-    }
-
     pub fn personal_bests(&mut self, ui: &mut Ui) {
-        section(ui, say("Personal Bests"));
+        ui.add_space(22.0);
+        row(ui, |ui| {
+            ui.label(RichText::new(say("Personal Bests")).font(display(20.0)).color(INK));
+            ui.add_space(12.0);
+            self.level_name(ui);
+            self.level_button(ui, say("Change Number"), false);
+        });
+        self.show_level_form(ui);
+        let (config, data) = (&mut self.config, &mut self.now);
+        let (mut picked, mut has_typed) = (None, false);
         egui::Grid::new("personal bests").num_columns(4).spacing([28.0, 10.0]).show(ui, |ui| {
             ui.label("");
             for index in TYPED {
@@ -87,13 +70,10 @@ impl Window {
                     Origin::Game => say("Game Screen"),
                     Origin::Saved => say("Saved Attempts"),
                 };
-                if ui.radio_value(&mut self.config.bests_from, Some(origin), name).changed() {
-                    self.records = Records::default();
-                    if origin == Origin::Game && self.config.old_game_bests.take().is_some() {
-                        self.config.game_bests = self.config.game_bests.or(self.game_seen);
-                    }
+                if ui.radio_value(&mut config.bests_from, Some(origin), name).changed() {
+                    picked = Some(origin);
                 }
-                let times = self.found_bests(origin);
+                let times = origin.bests(config.game_bests, data.tracked_bests);
                 for index in TYPED {
                     ui.label(shown(times[index]));
                 }
@@ -101,20 +81,29 @@ impl Window {
             }
             let name = ui.label(say("Your Own Time"));
             for index in TYPED {
-                let text = &mut self.typed_bests[index];
+                let text = &mut data.typed_bests[index];
                 let typed = egui::TextEdit::singleline(text).hint_text(MISSED).desired_width(TIME_WIDTH);
                 if ui.add(typed).labelled_by(name.id).changed() {
-                    self.config.bests[index] = read_time(text);
-                    self.config.typed_at[index] = unix_seconds(SystemTime::now()).unwrap_or(0);
-                    self.load_later_bests();
-                    self.records = Records::default();
+                    config.bests[index] = read_time(text);
+                    config.typed_at[index] = unix_seconds(SystemTime::now()).unwrap_or(0);
+                    has_typed = true;
                 }
             }
             ui.end_row();
         });
         ui.add_space(4.0);
-        if self.typed_bests.iter().any(|text| !text.trim().is_empty() && read_time(text).is_none()) {
+        if data.typed_bests.iter().any(|text| !text.trim().is_empty() && read_time(text).is_none()) {
             ui.label(say("Type each time in seconds, like 29.86."));
+        }
+        if picked.is_none() && !has_typed {
+            return;
+        }
+        if let Some(Err(error)) = self.store.as_ref().map(|store| data.read_later_bests(store, config)) {
+            self.problem = Some(failure("Your best times could not be read: {}", &error));
+        }
+        self.records = Records::default();
+        if picked == Some(Origin::Game) && self.config.old_game_bests.take().is_some() {
+            self.config.game_bests = self.config.game_bests.or(self.game_seen);
         }
     }
 }

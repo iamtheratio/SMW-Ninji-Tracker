@@ -17,6 +17,7 @@ pub const PAGE_NAME: &str = "overlay.html";
 pub const SESSION: &str = "session.txt";
 const ENDED: &str = "ended";
 const RUNS: &str = "runs";
+const LEVELS: &str = "levels";
 const LEVEL_SCRIPT: &str = "level.js";
 const PICTURES: [&str; 2] = ["level-1.bmp", "level-2.bmp"];
 pub const LABELS: [&str; 6] = [
@@ -64,10 +65,15 @@ pub fn write_worst(folder: &Path, worst: Option<SlowSpot>) -> io::Result<()> {
     replace(&folder.join("worst.js"), &format!("worst({spot});\n"))
 }
 
+pub fn write_pictures(folder: &Path, level: &Level) -> io::Result<()> {
+    PICTURES
+        .iter()
+        .zip(&level.sections)
+        .try_for_each(|(picture, section)| replace_bytes(&folder.join(picture), &section.picture()))
+}
+
 pub fn write_level(folder: &Path, level: &Level) -> io::Result<()> {
-    for (picture, section) in PICTURES.iter().zip(&level.sections) {
-        replace_bytes(&folder.join(picture), &section.picture())?;
-    }
+    write_pictures(folder, level)?;
     level.save(&folder.join(LEVEL))?;
     write_comparison(folder, level)
 }
@@ -108,6 +114,36 @@ pub fn remove_level(folder: &Path) {
     for name in PICTURES.into_iter().chain([LEVEL, LEVEL_SCRIPT]) {
         drop(fs::remove_file(folder.join(name)));
     }
+}
+
+pub fn level_file(folder: &Path, level: i64) -> PathBuf {
+    folder.join(LEVELS).join(format!("{level}.bin"))
+}
+
+fn session_file(folder: &Path, level: i64) -> PathBuf {
+    folder.join(LEVELS).join(format!("{level}-{SESSION}"))
+}
+
+pub fn put_away(folder: &Path, level: i64) -> io::Result<()> {
+    fs::create_dir_all(folder.join(LEVELS))?;
+    for (name, kept) in [(LEVEL, level_file(folder, level)), (SESSION, session_file(folder, level))] {
+        if folder.join(name).is_file() {
+            fs::rename(folder.join(name), kept)?;
+        }
+    }
+    remove_level(folder);
+    Ok(())
+}
+
+pub fn bring_back(folder: &Path, level: i64) -> io::Result<()> {
+    let session = session_file(folder, level);
+    if session.is_file() {
+        fs::rename(session, folder.join(SESSION))?;
+    }
+    let kept = level_file(folder, level);
+    let Some(map) = Level::load(&kept) else { return Ok(()) };
+    write_level(folder, &map)?;
+    fs::remove_file(kept)
 }
 
 fn level_script(level: &Level) -> String {

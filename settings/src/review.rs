@@ -2,18 +2,18 @@ use eframe::egui::{self, Align2, Color32, Painter, Pos2, Rect, RichText, Sense, 
 use ninji_tracker::attempts::Outcome;
 use ninji_tracker::level::{Level, SCREEN, is_leap};
 use ninji_tracker::overlay::run_file;
-use ninji_tracker::timeline::{Pace, SlowSpot, Stage, paces, spots_of};
+use ninji_tracker::timeline::{Pace, SlowSpot, Stage};
 use ninji_tracker::timer::clock;
 
 use crate::Window;
 use crate::compare::KnownLevel;
 use crate::live::key;
 use crate::map::{BEHIND, color, start};
+use crate::pace::compared;
 use crate::runs::describe;
 use crate::theme::{ACCENT, INK, QUIET, SUNKEN, WHOLE, display, note, section, title};
 use crate::words::{fill, say};
 
-const MOST_SPOTS: usize = 5;
 const CHART: f32 = 150.0;
 const BETWEEN: f32 = 10.0;
 const LEAST_RANGE: f32 = 50.0;
@@ -29,12 +29,12 @@ pub struct Review {
     look_at: Option<(usize, i32)>,
 }
 
-fn signed(gap: i32) -> String {
+pub fn signed(gap: i32) -> String {
     let sign = if gap > 0 { "+" } else { "-" };
     format!("{}{}", if gap == 0 { "" } else { sign }, clock(gap.unsigned_abs()))
 }
 
-fn words(painter: &Painter, at: Pos2, anchor: Align2, text: &str) {
+pub fn words(painter: &Painter, at: Pos2, anchor: Align2, text: &str) {
     painter.text(at + vec2(1.0, 1.0), anchor, text, display(14.0), SUNKEN);
     painter.text(at, anchor, text, display(14.0), INK);
 }
@@ -66,7 +66,7 @@ fn smooth(points: &[Pos2]) -> Vec<Pos2> {
 
 impl Review {
     fn tallest(&self) -> f32 {
-        self.known.level.sections.iter().map(|section| section.height).max().unwrap_or(1) as f32
+        self.known.level.tallest()
     }
 
     fn across(&self, section: usize, x: i32, scale: f32) -> f32 {
@@ -95,18 +95,10 @@ impl Review {
         self.draw_path(painter, area, scale, level, QUIET);
         self.draw_path(painter, area, scale, &self.run, ACCENT);
         for spot in &self.spots {
-            let middle = area.left() + self.across(spot.section, (spot.from + spot.to) / 2, scale);
-            words(
-                painter,
-                pos2(middle, area.bottom() - 4.0),
-                Align2::CENTER_BOTTOM,
-                &format!("+{}", clock(spot.loss.unsigned_abs())),
-            );
+            let middle = area.left() + self.across(spot.section, spot.middle(), scale);
+            words(painter, pos2(middle, area.bottom() - 4.0), Align2::CENTER_BOTTOM, &signed(spot.loss));
         }
-        let ends = self.run.sections.iter().enumerate().rev();
-        let end =
-            ends.filter_map(|(index, section)| Some((index, section.path.iter().rev().find_map(|step| step.mario)?))).next();
-        if let Some((index, (x, y))) = end.filter(|_| self.failed) {
+        if let Some((index, (x, y))) = self.run.last_place().filter(|_| self.failed) {
             let at = area.min + vec2(self.across(index, x, scale), y as f32 * scale);
             for (width, tint) in [(6.0, SUNKEN), (3.0, INK)] {
                 for arm in [vec2(7.0, 7.0), vec2(7.0, -7.0)] {
@@ -118,7 +110,7 @@ impl Review {
 
     fn draw_screens(&self, painter: &Painter, area: Rect, scale: f32, with_numbers: bool) {
         for (index, section) in self.known.level.sections.iter().enumerate() {
-            for screen in (0..).take_while(|screen| screen * SCREEN + SCREEN / 4 < section.width as i32) {
+            for screen in section.screens() {
                 let x = area.left() + self.across(index, screen * SCREEN, scale);
                 let stroke = if screen == 0 { Stroke::new(3.0, INK) } else { Stroke::new(1.0, Color32::from_white_alpha(70)) };
                 if screen > 0 || index > 0 {
@@ -201,13 +193,11 @@ impl Review {
         for spot in &self.spots {
             ui.horizontal(|ui| {
                 if ui.button(say("Show")).clicked() {
-                    self.look_at = Some((spot.section, (spot.from + spot.to) / 2));
+                    self.look_at = Some((spot.section, spot.middle()));
                 }
-                let lost = format!("+{}", clock(spot.loss.unsigned_abs()));
-                ui.label(RichText::new(lost).font(display(18.0)).color(BEHIND));
+                ui.label(RichText::new(signed(spot.loss)).font(display(18.0)).color(BEHIND));
                 ui.label(RichText::new(say(spot.why.text())).color(INK));
-                let screen = (spot.from + spot.to) / 2 / SCREEN + 1;
-                ui.label(RichText::new(fill("Section {}, Screen {}", &[&(spot.section + 1), &screen])).color(QUIET));
+                ui.label(RichText::new(fill("Section {}, Screen {}", &[&(spot.section + 1), &spot.screen()])).color(QUIET));
             });
         }
     }
@@ -215,9 +205,9 @@ impl Review {
 
 impl Window {
     pub fn open_review(&mut self, id: i64) {
-        let Some(attempt) = self.attempts.iter().find(|attempt| attempt.id == id) else { return };
+        let Some(attempt) = self.now.attempts.iter().find(|attempt| attempt.id == id) else { return };
         let saved = Level::load(&run_file(&self.folder, id));
-        let Some((known, run)) = self.level.as_ref().zip(saved).filter(|(known, run)| known.level.holds(run)) else {
+        let Some((known, run)) = self.now.level.as_ref().zip(saved).filter(|(known, run)| known.level.holds(run)) else {
             self.problem = Some(say("That attempt can't be shown on the current map.").to_owned());
             return;
         };
@@ -225,12 +215,11 @@ impl Window {
         let stage = if failed { Stage::Failed } else { Stage::Finished };
         let begun = run.sections.first().and_then(|section| section.path.iter().find_map(|step| step.mario));
         let begun = begun.map(|(x, _)| (0, Pace { x, gap: 0, is_settled: true }));
-        let compared = paces(&run, &known.level, stage).into_iter().enumerate();
-        let compared = compared.flat_map(|(section, paces)| paces.into_iter().map(move |pace| (section, pace)));
+        let (line, spots) = compared(&run, &known.level, stage);
         self.review = Some(Review {
             name: describe(attempt),
-            paces: begun.into_iter().chain(compared).collect(),
-            spots: spots_of(&run, &known.level, stage, MOST_SPOTS),
+            paces: begun.into_iter().chain(line).collect(),
+            spots,
             known: known.clone(),
             run,
             failed,

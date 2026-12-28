@@ -388,11 +388,13 @@ impl<'a> Session<'a> {
     fn draw(&mut self, now: bool) -> io::Result<()> {
         let spot = self.progress.spot();
         if now || (spot != self.shown && self.drawn.elapsed() > REDRAW) {
-            self.shown = spot;
+            let before = std::mem::replace(&mut self.shown, spot);
             self.drawn = Instant::now();
             self.overlay.show_progress(&self.progress);
             if let Some(spot) = spot {
                 writeln!(io::stdout(), "{}", spot.line())?;
+            } else if before.is_some() {
+                writeln!(io::stdout(), "{}", Message::GONE)?;
             }
             if self.progress.slow() != self.slow {
                 self.slow = self.progress.slow();

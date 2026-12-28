@@ -104,8 +104,16 @@ fn settings_survive_being_saved() {
         look,
         set_up: true,
         regenerate_map: true,
+        level: Some(3),
     };
     assert_eq!(Config::read(&config.write()), config);
+    let mut raced = config.clone();
+    raced.take_level(4, "ffmpeg=C:/Shared/ffmpeg.exe\nrecordings=C:/Shared\ncamera=Shared\nlevel=9\n");
+    assert_eq!((&raced.ffmpeg, &raced.recordings), (&config.ffmpeg, &config.recordings));
+    assert_eq!((raced.level, raced.bests, raced.game_bests, raced.personal_best.clone()), (Some(4), [None; 4], None, None));
+    assert_eq!((&raced.camera, &raced.look), (&config.camera, &config.look));
+    raced.take_level(3, &config.level_lines());
+    assert_eq!(raced, Config { regenerate_map: false, ..config });
 }
 
 #[test]
@@ -125,6 +133,7 @@ fn colors_with_odd_letters_are_refused() {
 
 #[test]
 fn reports_and_commands_are_read_back() {
+    assert_eq!(Message::read(Message::GONE), Some(Message::Gone));
     let counts = Counts { attempts: 12, failed: 11, finished: 1, best: Some(2986), played_seconds: 226 };
     let report = Report { status: Status::Counting, paused: true, counts };
     assert_eq!(Report::read(&report.line()), Some(report));

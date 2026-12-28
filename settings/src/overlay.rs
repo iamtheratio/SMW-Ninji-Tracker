@@ -208,11 +208,11 @@ impl Window {
             },
         );
         let (rect, painter) = stage(ui, &self.config.look, tallest);
-        let run = self.level.as_ref().map(|known| Run {
+        let run = self.now.level.as_ref().map(|known| Run {
             known,
             spot: self.spot,
             line: &self.line,
-            worst: self.worst,
+            worst: self.now.worst,
             slow: self.slow,
             icons: [self.icon(0), self.icon(1)],
         });

@@ -100,7 +100,7 @@ impl Drop for Import {
 
 impl Window {
     pub fn can_import(&self) -> bool {
-        self.import.is_none() && self.level.is_some() && self.ffmpeg.is_some() && self.store.is_some()
+        self.import.is_none() && self.now.level.is_some() && self.ffmpeg.is_some() && self.store.is_some()
     }
 
     pub fn choose_import(&mut self, context: &egui::Context) {

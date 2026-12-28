@@ -2,7 +2,9 @@ use std::fs;
 
 use ninji_tracker::control::Message;
 use ninji_tracker::level::{Level, SEEN, Section, Step};
-use ninji_tracker::overlay::{keep_ended, run_file, save_ended, saved_runs};
+use ninji_tracker::overlay::{
+    LEVEL, bring_back, keep_ended, level_file, put_away, run_file, save_ended, saved_runs, write_level,
+};
 
 fn section() -> Section {
     let step = |time, x| Step { time, camera: (0, 0), mario: Some((x, 50)) };
@@ -45,6 +47,20 @@ fn pictures_are_plain_bitmaps() {
     let picture = section().picture();
     assert_eq!((&picture[..2], picture.len()), (&b"BM"[..], 54 + 2 * 12));
     assert_eq!(picture[54..57], [3, 2, 1]);
+}
+
+#[test]
+fn edges_the_camera_never_showed_take_the_nearest_color() {
+    let colors = [[0; 3], [5; 3], [6; 3], [0; 3]];
+    let map = Section { width: 1, height: 4, colors: colors.to_vec(), flags: vec![0, SEEN, SEEN, 0], ..Section::default() };
+    assert_eq!(map.filled_colors(), [[5; 3], [5; 3], [6; 3], [6; 3]]);
+    let far = Section {
+        height: 12,
+        colors: [vec![[0; 3]; 11], vec![[9; 3]]].concat(),
+        flags: [vec![0; 11], vec![SEEN]].concat(),
+        ..map
+    };
+    assert_eq!(far.filled_colors(), far.colors);
 }
 
 fn run(total: u32, shift: i32) -> Level {
@@ -90,6 +106,24 @@ fn a_regenerated_map_keeps_the_run_being_raced() {
     assert_eq!((map.total, map.run()), (1000, raced.clone()));
     assert_eq!(map.sections[0].picture(), latest.sections[0].picture());
     assert_eq!(raced.regenerated(run(1400, 0)), None);
+}
+
+#[test]
+fn a_map_is_put_away_with_its_level_and_comes_back() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/put-away-test");
+    drop(fs::remove_dir_all(&folder));
+    fs::create_dir_all(&folder).unwrap();
+    let map = Level { total: 1000, sections: vec![section(), section()] };
+    write_level(&folder, &map).unwrap();
+    put_away(&folder, 1).unwrap();
+    assert!(!folder.join(LEVEL).exists() && !folder.join("level-1.bmp").exists());
+    bring_back(&folder, 2).unwrap();
+    assert!(!folder.join(LEVEL).exists() && level_file(&folder, 1).exists());
+    put_away(&folder, 2).unwrap();
+    bring_back(&folder, 1).unwrap();
+    assert_eq!(Level::load(&folder.join(LEVEL)), Some(map));
+    assert!(folder.join("level-1.bmp").exists() && !level_file(&folder, 1).exists());
+    fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
