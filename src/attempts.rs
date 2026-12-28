@@ -1,4 +1,4 @@
-use crate::timer::{self, Place, Row};
+use crate::timer::{self, Place, Row, SHORTEST_PART};
 
 const SEARCH_EVERY: u64 = 300;
 const LOST_AFTER: u64 = 180;
@@ -72,7 +72,7 @@ impl Watcher {
     fn look_for_timer(&mut self, picture: &[u8]) {
         let known = self.places.iter().find(|&&place| timer::read(picture, place, Row::Total).is_some());
         if let Some(&place) = known {
-            self.place = Some(place);
+            self.place = Some(timer::on_total(picture, place));
         } else if self.frame >= self.next_search {
             self.next_search = self.frame + SEARCH_EVERY;
             if let Some(place) = timer::find(picture) {
@@ -126,9 +126,12 @@ impl Watcher {
     }
 
     fn finished(&mut self, picture: &[u8], place: Place, total: u32) -> Option<u32> {
-        let part_two = timer::read_nearby(picture, place, Row::PartTwo).filter(|&time| time < total);
-        self.finish_frames = if part_two.is_some() { self.finish_frames + 1 } else { 0 };
-        part_two.filter(|_| self.finish_frames == STEADY)
+        let expected = self.part_one().and_then(|part_one| total.checked_sub(part_one)).filter(|&time| time >= SHORTEST_PART);
+        let part_two = timer::read_nearby(picture, place, Row::PartTwo)
+            .filter(|&time| time < total)
+            .or_else(|| expected.filter(|&time| timer::shows(picture, place, Row::PartTwo, time)))?;
+        self.finish_frames += 1;
+        (self.finish_frames == STEADY).then_some(part_two)
     }
 
     pub fn feed(&mut self, picture: &[u8]) -> Option<Ending> {
@@ -168,6 +171,7 @@ impl Watcher {
                 self.last_progress = self.frame;
                 self.watch_split(picture, place, value);
                 if value != time {
+                    self.finish_frames = 0;
                     return None;
                 }
                 let part_one = Some(value - self.finished(picture, place, value)?);

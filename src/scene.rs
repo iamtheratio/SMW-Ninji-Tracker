@@ -16,6 +16,9 @@ const UNSEEN: i16 = -1;
 const ICE_OR_SNOW: u8 = 50;
 const FIRST_CAMERA: (i32, i32) = (100, 100);
 const FASTEST: i32 = 16;
+const FRAME_TIME: u32 = 2;
+const LONGEST_GAP: i32 = 12;
+const REACH: (i32, i32) = (16, 8);
 const CANVAS_WIDTH: usize = 8_000;
 const CANVAS_HEIGHT: usize = 424;
 const PIECE: usize = 48;
@@ -320,11 +323,13 @@ impl Builder {
     pub fn add(&mut self, time: u32, view: View) {
         let marks = view.marks();
         let view = &view.without_sprites(&marks);
-        if !self.moments.is_empty() {
+        if let Some(before) = self.moments.last() {
+            let gap = (time.saturating_sub(before.time) / FRAME_TIME).clamp(1, LONGEST_GAP as u32) as i32;
             let ground = Ground { width: CANVAS_WIDTH, height: CANVAS_HEIGHT, terrain: &self.terrain };
-            let near = (self.camera.0 + self.speed, self.camera.1);
-            if let Some((_, x, y)) = ground.search(view, near, (16, 8)) {
-                self.speed = (x - self.camera.0).clamp(-FASTEST, FASTEST);
+            let near = (self.camera.0 + self.speed * gap, self.camera.1);
+            let reach = (REACH.0 + 4 * (gap - 1), REACH.1 + 3 * (gap - 1));
+            if let Some((_, x, y)) = ground.search(view, near, reach) {
+                self.speed = ((x - self.camera.0) / gap).clamp(-FASTEST, FASTEST);
                 self.camera = (x.clamp(0, (CANVAS_WIDTH - VIEW_WIDTH) as i32), y.clamp(0, (CANVAS_HEIGHT - VIEW_HEIGHT) as i32));
             }
         }

@@ -14,6 +14,8 @@ const LIT: u8 = 145;
 const SLACK: f32 = 6.0;
 const CROPPED_BELOW: f32 = 40.0;
 const REFINED: usize = 12;
+const ROWS_BELOW_TOTAL: usize = 2;
+const ENOUGH_CELLS: usize = 4;
 const OUTLINED: [[bool; 64]; 10] = outlined();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,15 +161,38 @@ pub fn corner_times(frame: &[u8], corner: Place) -> Option<[u32; 4]> {
     Some([time(Row::PartOne)?, time(Row::PartTwo)?, time(Row::Total)?, time(Row::Top)?])
 }
 
+fn nearby(place: Place) -> impl Iterator<Item = Place> {
+    (-10_i8..=10).map(move |quarter| Place { top: place.top + f32::from(quarter) * 0.25 * place.tall, ..place })
+}
+
 fn closest_nearby(frame: &[u8], place: Place, row: Row) -> Option<(f32, u32)> {
-    (-10_i8..=10)
-        .map(|quarter| f32::from(quarter) * 0.25)
-        .filter_map(|shift| read_with_error(frame, Place { top: place.top + shift * place.tall, ..place }, row))
+    nearby(place)
+        .filter_map(|place| read_with_error(frame, place, row))
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 pub fn read_nearby(frame: &[u8], place: Place, row: Row) -> Option<u32> {
     closest_nearby(frame, place, row).map(|(_, time)| time)
+}
+
+pub fn shows(frame: &[u8], place: Place, row: Row, time: u32) -> bool {
+    let (minutes, whole, part) = (time / 6000, time / 100 % 60, time % 100);
+    let expected = [minutes / 10, minutes % 10, whole / 10, whole % 10, part / 10, part % 10];
+    nearby(place).any(|place| {
+        let cells = CELLS.map(|cell| closest(&cell_errors(frame, place, row, cell)));
+        let clear = || cells.iter().zip(expected).filter(|((_, error), _)| *error <= CLEAR);
+        clear().count() >= ENOUGH_CELLS && clear().all(|(&(digit, _), wanted)| digit == wanted)
+    })
+}
+
+pub fn on_total(frame: &[u8], mut place: Place) -> Place {
+    for _ in 0..ROWS_BELOW_TOTAL {
+        if read_nearby(frame, place, Row::Top).is_none() {
+            break;
+        }
+        place = refine(frame, Place { top: place.top - 8.0 * place.tall, ..place });
+    }
+    place
 }
 
 fn misfit(frame: &[u8], place: Place) -> f32 {
@@ -285,5 +310,6 @@ pub fn find(frame: &[u8]) -> Option<Place> {
         searches.into_iter().flat_map(|search| search.join().unwrap_or_default()).collect()
     });
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    found.into_iter().take(REFINED).map(|(_, place)| refine(frame, place)).find(|&place| read(frame, place, Row::Total).is_some())
+    let mut refined = found.into_iter().take(REFINED).map(|(_, place)| refine(frame, place));
+    refined.find(|&place| read(frame, place, Row::Total).is_some()).map(|place| on_total(frame, place))
 }

@@ -140,6 +140,55 @@ fn keeps_the_part_one_time_even_when_part_two_fails() {
     assert_eq!(parts, expected);
 }
 
+fn second_part(end: u32) -> Vec<Vec<u8>> {
+    (140..end).step_by(2).map(|time| picture(&[(8, time), (16, 140)], PLACE)).collect()
+}
+
+fn covered(mut frame: Vec<u8>, cells: std::ops::Range<usize>) -> Vec<u8> {
+    let side = |cell: usize| (PLACE.left + (192 + cell * 8) as f32 * PLACE.wide) as usize;
+    let line = |row: f32| (PLACE.top + row * PLACE.tall) as usize;
+    for y in line(24.0)..line(33.0) {
+        frame[y * WIDTH + side(cells.start)..y * WIDTH + side(cells.end).min(WIDTH)].fill(200);
+    }
+    frame
+}
+
+#[test]
+fn a_partly_covered_part_two_is_still_a_finish() {
+    let finish = picture(&[(8, 1300), (16, 140), (24, 1160)], PLACE);
+    let ends_with = |last: Vec<u8>| endings(&[run(140), second_part(1302), vec![last; 20], dark(60), run(40)].concat());
+    assert_eq!(ends_with(covered(finish.clone(), 6..8)), [(Outcome::Finished, 1300)]);
+    assert_eq!(ends_with(covered(finish, 0..8)), [(Outcome::Failed, 1300)]);
+    let other = picture(&[(8, 1300), (16, 140), (24, 1290)], PLACE);
+    assert_eq!(ends_with(covered(other, 6..8)), [(Outcome::Failed, 1300)]);
+}
+
+#[test]
+fn a_flickering_part_two_is_still_a_finish() {
+    let finish = picture(&[(8, 300), (16, 140), (24, 160)], PLACE);
+    let flicker = [finish.clone(), covered(finish, 0..8)].concat();
+    let blinking: Vec<_> = (0..10).flat_map(|_| flicker.chunks(FRAME_BYTES).map(<[u8]>::to_vec).collect::<Vec<_>>()).collect();
+    assert_eq!(endings(&[run(140), second_part(302), blinking, dark(60), run(40)].concat()), [(Outcome::Finished, 300)]);
+}
+
+#[test]
+fn a_paused_second_part_is_not_a_finish() {
+    let paused = vec![picture(&[(8, 258), (16, 140)], PLACE); 200];
+    assert_eq!(endings(&[run(140), second_part(260), paused].concat()), []);
+}
+
+#[test]
+fn the_part_one_line_is_not_taken_for_the_clock() {
+    for rows in [vec![(8, 2782), (16, 1368)], vec![(8, 2960), (16, 1362), (24, 1598)]] {
+        let found = find(&picture(&rows, PLACE)).expect("timer not found");
+        assert_eq!(read(&picture(&rows, PLACE), found, Row::Total), Some(rows[0].1));
+    }
+    let low = Place { top: PLACE.top + 8.0 * PLACE.tall, ..PLACE };
+    let mut watcher = Watcher::knowing(Some(low));
+    watcher.feed(&picture(&[(8, 2782), (16, 1368)], PLACE));
+    assert!(watcher.place().is_some_and(|place| (place.top - PLACE.top).abs() < 2.0));
+}
+
 #[test]
 fn a_frozen_timer_is_not_a_finish() {
     let frames = [run(200), vec![picture(&[(8, 198)], PLACE); 200]].concat();

@@ -6,7 +6,7 @@ use crate::recording::Frame;
 use crate::study::Study;
 use crate::timer::Place;
 
-const WAITING_FRAMES: usize = 8;
+const WAITING_FRAMES: usize = 32;
 
 pub struct Mapper {
     frames: SyncSender<(Vec<u8>, Vec<u8>)>,
