@@ -12,7 +12,6 @@ use crate::store::{self, Attempt, Format};
 use crate::theme::{ACCENT, INK, QUIET, SUNKEN, ask, choice, compare_button, menu, title, trash_button, view_button};
 use crate::words::{failure, fill, say};
 
-const NEEDS_MAP: &str = "Finish a run first, so the app has a map of this level.";
 const ROW: f32 = 36.0;
 const NARROWEST: [f32; 11] = [58.0, 52.0, 122.0, 103.0, 39.0, 39.0, 50.0, 50.0, 52.0, 47.0, 92.0];
 const FIRST_TO_HIDE: [usize; 4] = [7, 1, 10, 2];
@@ -123,9 +122,6 @@ impl Window {
                 let import = ui.add_enabled(self.can_import(), egui::Button::new(say("Import")));
                 if import.clicked() {
                     self.choose_import(ui.ctx());
-                }
-                if self.now.level.is_none() {
-                    import.on_disabled_hover_text(say(NEEDS_MAP));
                 }
                 menu(ui, say("Add Missed"), |ui| {
                     for outcome in [Outcome::Failed, Outcome::Finished] {

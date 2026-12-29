@@ -9,7 +9,7 @@ use ninji_tracker::bests::Bests;
 use ninji_tracker::look::{
     BESTS, CORNERS, Case, HEIGHTS, ICON_SIZES, Look, NUMBERS, SCREENS, STYLES, TEXT_SIZES, WIDTHS, font_is_allowed,
 };
-use ninji_tracker::overlay::PAGE_NAME;
+use ninji_tracker::overlay::{PAGE_NAME, pages};
 use ninji_tracker::recording::background;
 
 use crate::Window;
@@ -354,7 +354,7 @@ impl Window {
     }
 
     pub fn browser_source(&mut self, ui: &mut Ui) {
-        let place = self.folder.join(PAGE_NAME).display().to_string();
+        let place = pages(&self.folder).join(PAGE_NAME).display().to_string();
         let Look { width, height, .. } = self.config.look;
         note(
             ui,

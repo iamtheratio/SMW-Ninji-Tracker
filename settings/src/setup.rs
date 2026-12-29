@@ -15,6 +15,7 @@ use crate::watch::choose_recordings;
 use crate::words::{failure, fill, say};
 use crate::{Page, Window, scrolling};
 
+const NOTEPAD: &str = "C:/Windows/System32/notepad.exe";
 const NO_VIDEO: &str = "No Video Yet";
 const PICK_VIDEO: &str = "Pick your capture card or your emulator. Open the emulator first so it shows in the list.";
 const FFMPEG_DOWNLOAD: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
@@ -55,11 +56,11 @@ impl Window {
                         if with_level {
                             step(ui, say("Current Ninji Level"), "");
                             self.choose_first_level(ui);
-                            ui.add_space(22.0);
-                            note(ui, say("You can change these in Settings at any time."));
-                        } else {
-                            note(ui, say("You can change this in Settings at any time."));
                         }
+                        step(ui, say("Short Resets"), "");
+                        self.ignore_short_resets(ui);
+                        ui.add_space(22.0);
+                        note(ui, say("You can change these in Settings at any time."));
                     }
                     Step::Ffmpeg => self.ffmpeg_source(ui),
                     Step::GameVideo => self.setup_video(ui),
@@ -131,6 +132,19 @@ impl Window {
         self.ffmpeg_source(ui);
         self.video_source(ui);
         section(ui, say("Short Resets"));
+        self.ignore_short_resets(ui);
+        self.personal_bests(ui);
+        self.recordings_source(ui, say("Recordings"));
+        section(ui, say("Log"));
+        if ui.button(say("Open Log")).clicked()
+            && let Err(error) = background(Path::new(NOTEPAD)).arg(self.log.file()).spawn()
+        {
+            self.problem = Some(failure("The log could not be opened: {}", &error));
+        }
+        ui.add_space(20.0);
+    }
+
+    fn ignore_short_resets(&mut self, ui: &mut Ui) {
         row(ui, |ui| {
             let name = ui.label(say("Ignore Attempts Under"));
             let mut seconds = f64::from(self.config.shortest_attempt) / 100.0;
@@ -141,8 +155,6 @@ impl Window {
             }
             ui.label(say("Seconds"));
         });
-        self.personal_bests(ui);
-        self.recordings_source(ui, say("Recordings"));
     }
 
     fn choose_language(&mut self, ui: &mut Ui) {
@@ -177,6 +189,7 @@ impl Window {
         let state = match self.report.map(|report| report.status) {
             None | Some(Status::WaitingForCamera) => NO_VIDEO,
             Some(Status::LookingForTimer | Status::Counting) => "Configured",
+            Some(status @ Status::ClockCutOff) => status.text(),
         };
         step(ui, say("Game Video"), say(state));
         note(ui, say(PICK_VIDEO));

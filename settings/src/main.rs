@@ -3,10 +3,12 @@
 mod area;
 mod best_times;
 mod compare;
+mod folders;
 mod history;
 mod import;
 mod levels;
 mod live;
+mod log;
 mod map;
 mod matching;
 mod overlay;
@@ -20,11 +22,14 @@ mod theme;
 mod tracker;
 mod watch;
 mod words;
+mod zone;
 
 use std::collections::HashSet;
 use std::error::Error;
 use std::fs::{self, File, TryLockError};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::process::ChildStdout;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -37,13 +42,14 @@ use eframe::egui::{self, Frame, RichText, TextureHandle, Ui};
 use history::Filter;
 use import::Import;
 use levels::{LevelData, LevelForm};
+use log::{Log, Noted};
 use ninji_tracker::bests::{self, Bests, GameBests, Origin, Records};
 use ninji_tracker::config::{Against, Config, find_ffmpeg};
 use ninji_tracker::control::{Command, Ended, Message, Report, Status};
 use ninji_tracker::emulator::{can_capture, emulators, played_on};
 use ninji_tracker::icons::Icon;
 use ninji_tracker::language::Language;
-use ninji_tracker::overlay::{SESSION, saved_runs, write_bests, write_icons, write_look, write_pictures, write_worst};
+use ninji_tracker::overlay::{SESSION, pages, saved_runs, write_bests, write_icons, write_look, write_pictures, write_worst};
 use ninji_tracker::progress::Spot;
 use ninji_tracker::reader;
 use ninji_tracker::recording::{background, cameras};
@@ -60,6 +66,7 @@ use words::{failure, say, speak};
 const RETRY: Duration = Duration::from_secs(3);
 const CAMERAS_AGE: Duration = Duration::from_secs(5);
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+const LOCK: &str = "app.lock";
 const UNSAVED: &str = "Your settings could not be saved";
 const READING_WIDTH: f32 = 860.0;
 const PREVIEW_SHARE: f32 = 0.54;
@@ -110,6 +117,7 @@ struct Window {
     removed: Vec<Vec<Attempt>>,
     removing: Vec<Attempt>,
     import: Option<Import>,
+    leaving_for: Option<(u32, u32)>,
     study: Option<Study>,
     watch: Watch,
     compared: Option<Option<i64>>,
@@ -133,13 +141,16 @@ struct Window {
     steps: Vec<Step>,
     step: usize,
     problem: Option<String>,
+    log: Log,
+    noted: Noted,
     confirming: bool,
     copied_at: Option<Instant>,
 }
 
 impl Window {
     fn new(program: &Path, home: &Path, context: &egui::Context) -> Self {
-        let folder = home.join("overlay");
+        let folder = folders::settle(home);
+        let log = Log::new(&folder);
         let loaded = Config::load(&folder.join("settings.txt"));
         let mut config = loaded.as_ref().cloned().unwrap_or_default();
         let is_set_up = config.set_up;
@@ -171,6 +182,7 @@ impl Window {
             removed: Vec::new(),
             removing: Vec::new(),
             import: None,
+            leaving_for: None,
             study: None,
             watch: Watch::default(),
             compared: None,
@@ -196,6 +208,8 @@ impl Window {
             problem: loaded.err().map(|error| {
                 failure("Your settings could not be read, so changes won't be saved. Open the app again. {}", &error)
             }),
+            log,
+            noted: Noted::default(),
             confirming: false,
             copied_at: None,
         };
@@ -445,7 +459,9 @@ impl Window {
             ui.label(RichText::new(VERSION).small().color(QUIET));
             let needed = match self.report.map(|report| report.status) {
                 _ if self.ffmpeg.is_none() => say("FFmpeg Is Missing").to_owned(),
-                Some(status @ (Status::WaitingForCamera | Status::LookingForTimer)) => say(status.text()).to_owned(),
+                Some(status @ (Status::WaitingForCamera | Status::LookingForTimer | Status::ClockCutOff)) => {
+                    say(status.text()).to_owned()
+                }
                 _ => return,
             };
             ui.label(RichText::new(needed).color(QUIET));
@@ -512,8 +528,31 @@ fn in_background<T: Send + 'static>(context: &egui::Context, work: impl FnOnce()
     result
 }
 
-fn registry(key: &str, name: &str) -> Option<String> {
-    let output = background(Path::new("C:/Windows/System32/reg.exe")).args(["query", key, "/v", name]).output().ok()?;
+fn lines_of<T: Send + 'static>(
+    output: Option<ChildStdout>,
+    read: impl Fn(String) -> Option<T> + Send + 'static,
+    wake: impl Fn() + Send + 'static,
+) -> Receiver<T> {
+    let (sender, lines) = mpsc::channel();
+    if let Some(output) = output {
+        thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok).filter_map(read) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+                wake();
+            }
+            drop(sender);
+            wake();
+        });
+    }
+    lines
+}
+
+fn registry(key: &str, name: Option<&str>) -> Option<String> {
+    let value = name.map(|name| ["/v", name]);
+    let mut command = background(Path::new("C:/Windows/System32/reg.exe"));
+    let output = command.args(["query", key]).args(value.into_iter().flatten()).output().ok()?;
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
@@ -557,14 +596,24 @@ impl eframe::App for Window {
         self.save();
         self.share_bests();
         self.share_worst();
+        self.note_changes();
         context.request_repaint_after(Duration::from_secs(1));
     }
 }
 
 fn only_one(home: &Path) -> Result<Option<File>, ()> {
-    let folder = home.join("overlay");
-    let file = fs::create_dir_all(&folder).and_then(|()| File::create(folder.join("app.lock")));
-    let Ok(file) = file else { return Ok(None) };
+    let folder = folders::data(home);
+    let earlier = pages(&folder).join(LOCK);
+    if earlier.exists() {
+        drop(hold(&earlier)?);
+        drop(fs::remove_file(earlier));
+    }
+    drop(fs::create_dir_all(&folder));
+    hold(&folder.join(LOCK))
+}
+
+fn hold(file: &Path) -> Result<Option<File>, ()> {
+    let Ok(file) = File::create(file) else { return Ok(None) };
     let started = Instant::now();
     while let Err(TryLockError::WouldBlock) = file.try_lock() {
         if started.elapsed() > RETRY {
@@ -588,7 +637,10 @@ fn open_window() -> eframe::Result {
     let program = std::env::current_exe().unwrap_or_default();
     let home = program.parent().unwrap_or(Path::new(".")).to_path_buf();
     let Ok(_lock) = only_one(&home) else {
-        speak(Config::load(&home.join("overlay/settings.txt")).ok().and_then(|config| config.language).unwrap_or_default());
+        let folder = folders::data(&home);
+        let saved = [folder.clone(), pages(&folder)].map(|folder| folder.join("settings.txt"));
+        let saved = saved.into_iter().find(|file| file.exists()).and_then(|file| Config::load(&file).ok());
+        speak(saved.and_then(|config| config.language).unwrap_or_default());
         rfd::MessageDialog::new().set_title("SMW Ninji Tracker").set_description(say("Ninji Tracker is already open.")).show();
         return Ok(());
     };
@@ -601,7 +653,9 @@ fn open_window() -> eframe::Result {
         options,
         Box::new(move |creation| {
             theme::dress(&creation.egui_ctx);
-            Ok(Box::new(Window::new(&program, &home, &creation.egui_ctx)))
+            let window = Window::new(&program, &home, &creation.egui_ctx);
+            window.log.write(&format!("Ninji Tracker {VERSION} opened"));
+            Ok(Box::new(window))
         }),
     )
 }

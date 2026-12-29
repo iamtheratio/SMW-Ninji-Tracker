@@ -1,5 +1,6 @@
 use crate::attempts::{Outcome, Watcher};
 use crate::level::Level;
+use crate::proof::CUT_OFF;
 use crate::scene::{Builder, View};
 use crate::timer::{self, Place, Row};
 
@@ -62,7 +63,12 @@ impl Study {
             self.builders = [None, None];
             self.latest = None;
         }
-        let (Some(time), Some(place)) = (self.watcher.running(), self.watcher.place()) else {
+        let running = self.watcher.running();
+        if self.latest.is_some_and(|latest| running.is_none_or(|time| time < latest)) {
+            self.builders = [None, None];
+            self.latest = None;
+        }
+        let (Some(time), Some(place)) = (running, self.watcher.place()) else {
             return;
         };
         if self.latest.is_some_and(|latest| time <= latest) || timer::read(gray, place, Row::Total) != Some(time) {
@@ -95,6 +101,7 @@ impl Study {
     pub fn finish(self) -> Result<Level, String> {
         match (self.best, self.furthest) {
             (Some(level), _) => Ok(level),
+            (None, _) if self.watcher.is_unproven() => Err(CUT_OFF.to_owned()),
             (None, _) if self.is_too_long => {
                 Err(format!("That recording has a run longer than {}. Pick one with a faster run.", timer::clock(LONGEST_RUN)))
             }

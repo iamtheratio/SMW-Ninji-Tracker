@@ -6,6 +6,7 @@ use crate::attempts::{Ending, Outcome, Watcher};
 use crate::files::{read_or_set_aside, replace};
 use crate::level::Level;
 use crate::progress::Progress;
+use crate::proof::CUT_OFF;
 use crate::recording::Frame;
 use crate::study::Study;
 use crate::timeline::Timeline;
@@ -17,6 +18,8 @@ const LARGEST_TIMES: u64 = 1_000_000;
 const FOUND: &str = "found.txt";
 const LARGEST_FOUND: u64 = 65_536;
 const SAME_DEATH: u32 = 30;
+const NO_FINISH: &str = "No finish was found in that recording.";
+pub const NO_ATTEMPT: &str = "This attempt was not found in that recording.";
 
 pub struct Replay {
     pub run: Level,
@@ -110,7 +113,7 @@ impl Reader {
         let method = match map {
             Some(map) => Method::Followed {
                 watcher: Watcher::allowing_late_starts(place),
-                progress: Box::new(Progress::new(map.clone())),
+                progress: Box::new(Progress::only_path(map.clone())),
                 map: Box::new(map),
                 best: None,
             },
@@ -171,6 +174,15 @@ impl Reader {
     }
 
     pub fn finish(self) -> Result<Replay, String> {
+        if self.best.is_none()
+            && let Method::Known { watcher, .. } | Method::Followed { watcher, .. } = &self.method
+        {
+            if watcher.is_unproven() {
+                return Err(CUT_OFF.to_owned());
+            }
+            let is_any = self.goal == Goal::Fastest;
+            return Err(if is_any { NO_FINISH } else { NO_ATTEMPT }.to_owned());
+        }
         let run = match self.method {
             Method::Drawn(study) => study.finish()?,
             Method::Known { run, .. } => *run,

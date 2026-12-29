@@ -6,6 +6,7 @@ use ninji_tracker::attempts::Outcome;
 use ninji_tracker::level::{Level, SCREEN};
 use ninji_tracker::overlay::run_file;
 use ninji_tracker::timeline::{Pace, SlowSpot, Stage, paces, spots_in};
+use ninji_tracker::trace::last_tries;
 
 use crate::Window;
 use crate::compare::KnownLevel;
@@ -238,6 +239,11 @@ impl Field<'_> {
 }
 
 impl LevelData {
+    pub fn forget_paces(&mut self) {
+        self.ran = None;
+        self.usual = Usual::default();
+    }
+
     fn load_ran(&mut self, folder: &Path, viewable: &HashSet<i64>, chosen: Option<i64>) {
         let Some(known) = &self.level else {
             self.ran = None;
@@ -261,7 +267,10 @@ impl LevelData {
         if let Some(earlier) = earlier.and_then(|earlier| Level::load(&run_file(folder, earlier))) {
             raced.follow_run(&earlier);
         }
-        let (line, spots) = run.as_ref().map(|run| compared(run, &raced, stage)).unwrap_or_default();
+        let (line, spots) = run
+            .as_ref()
+            .map(|run| compared(&last_tries(&known.level, run), &last_tries(&known.level, &raced), stage))
+            .unwrap_or_default();
         self.ran = Some(Ran {
             attempt: attempt.id,
             level,
@@ -285,7 +294,11 @@ impl LevelData {
         }
         let mut earlier = std::mem::take(&mut self.usual);
         let mut again = |run: i64| earlier.studied.remove(&run).filter(|_| earlier.level == level);
-        let study = |run: i64| Some(compared(&Level::load(&run_file(folder, run))?, &known.level, Stage::Finished));
+        let rival = last_tries(&known.level, &known.level);
+        let study = |run: i64| {
+            let run = Level::load(&run_file(folder, run))?;
+            Some(compared(&last_tries(&known.level, &run), &rival, Stage::Finished))
+        };
         let studied: HashMap<_, _> = runs.iter().filter_map(|&run| Some((run, again(run).or_else(|| study(run))?))).collect();
         let (lines, spots): (Vec<_>, Vec<_>) =
             runs.iter().filter_map(|run| studied.get(run)).map(|(line, spots)| (line, spots)).unzip();

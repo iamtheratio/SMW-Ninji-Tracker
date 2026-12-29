@@ -9,6 +9,7 @@ const KEPT_ENDS: usize = 40;
 const PAST_THE_START: i32 = 16;
 const BETWEEN_LOOKS: u32 = 40;
 const JUST_STARTED: u32 = 60;
+const BARELY_BACK: u32 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spot {
@@ -46,11 +47,14 @@ pub struct Progress {
     picture: u64,
     run: Vec<Section>,
     spot: Option<Spot>,
+    followed: Option<(usize, u32)>,
+    moved_from: Option<(Spot, u32)>,
     furthest: i32,
     split: Option<u32>,
     ends: Vec<(usize, i32, i32)>,
     slow: SlowSpots,
     looked: u32,
+    finds_slow_spots: bool,
 }
 
 impl Progress {
@@ -67,12 +71,19 @@ impl Progress {
             rival,
             run,
             spot: None,
+            followed: None,
+            moved_from: None,
             furthest: 0,
             split: None,
             ends: Vec::new(),
             slow: SlowSpots::default(),
             looked: 0,
+            finds_slow_spots: true,
         }
+    }
+
+    pub fn only_path(level: Level) -> Self {
+        Self { finds_slow_spots: false, ..Self::new(level) }
     }
 
     pub fn compare(&mut self, rival: Level) {
@@ -101,7 +112,12 @@ impl Progress {
     }
 
     pub fn end(&mut self, is_shown: bool) -> Option<Spot> {
-        let ended = self.spot.take();
+        let moved_from = self.moved_from.take();
+        self.followed = None;
+        let ended = self.spot.take().map(|spot| match moved_from {
+            Some((before, back_at)) if spot.time < back_at + BARELY_BACK => before,
+            _ => spot,
+        });
         self.slow = SlowSpots::default();
         self.looked = 0;
         if let Some(Spot { section, x, y, .. }) = ended.filter(|_| is_shown) {
@@ -128,8 +144,11 @@ impl Progress {
             return;
         };
         let mut gap = self.spot.and_then(|spot| spot.gap);
-        if self.spot.is_none_or(|spot| spot.section != section || spot.time > time) {
+        let is_begun = |followed: Option<(usize, u32)>| followed.is_some_and(|(known, last)| known == section && last <= time);
+        let is_followed = is_begun(self.followed.replace((section, time)));
+        if !is_followed && !is_begun(self.spot.map(|spot| (spot.section, spot.time))) {
             guide.begin();
+            self.moved_from = None;
             if section == 0 {
                 gap = (time <= JUST_STARTED).then_some(0);
                 self.slow = SlowSpots::default();
@@ -147,13 +166,16 @@ impl Progress {
         if before.is_some_and(|spot| is_leap((spot.time, spot.x), (time, x))) {
             self.furthest = self.furthest.max(x + PAST_THE_START);
         }
+        if let Some(before) = before.filter(|spot| spot.x - x > SCREEN) {
+            self.moved_from = Some((before, time));
+        }
         if x > self.furthest {
             self.furthest = x;
             gap = self.rival.sections[section].passed_at(x).map(|best| time as i32 - best as i32).or(gap);
         }
         self.run[section].path.push(Step { time, camera: guide.camera().unwrap_or_default(), mario: Some((x, y)) });
         self.spot = Some(Spot { section, x, y, time, gap });
-        if time >= self.looked + BETWEEN_LOOKS {
+        if self.finds_slow_spots && time >= self.looked + BETWEEN_LOOKS {
             self.looked = time;
             self.slow = slow_spots(&Level { total: time, sections: self.run.clone() }, &self.rival);
         }

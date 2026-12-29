@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use crate::level::{FIXED, SEEN, Section, Step};
 use crate::timer::{HEIGHT, Place, WIDTH};
 
@@ -30,6 +32,11 @@ const SKIPPED_FRAME: f32 = 12.0;
 const STILL: u32 = 12;
 const JUMP: f32 = 40.0;
 const ONE_STEP: f32 = 24.0;
+const HAT_REACH: usize = 6;
+const GLANCE: usize = 21;
+const LIKELY: usize = 600;
+const SURE: f32 = 16.0;
+const LEAST_SOLID: i32 = 8;
 
 pub struct View {
     colors: Vec<[u8; 3]>,
@@ -83,10 +90,12 @@ impl View {
         let mut colors = Vec::with_capacity(VIEW);
         for &[upper, lower] in rows.as_chunks::<2>().0 {
             let (upper, lower) = (&pixels[upper * WIDTH..][..WIDTH], &pixels[lower * WIDTH..][..WIDTH]);
-            for &[left, right] in columns.as_chunks::<2>().0 {
-                let four = [upper[left], upper[right], lower[left], lower[right]];
-                colors.push([0, 1, 2].map(|part| (four.iter().map(|pixel| u16::from(pixel[part])).sum::<u16>() / 4) as u8));
-            }
+            colors.extend(columns.as_chunks::<2>().0.iter().map(|&[left, right]| {
+                let [a, b, c, d] = [upper[left], upper[right], lower[left], lower[right]];
+                let middle =
+                    |part: usize| ((u16::from(a[part]) + u16::from(b[part]) + u16::from(c[part]) + u16::from(d[part])) / 4) as u8;
+                [middle(0), middle(1), middle(2)]
+            }));
         }
         let terrain = colors.iter().map(|&color| i16::from(terrain(color))).collect();
         Self { colors, terrain }
@@ -149,6 +158,46 @@ impl Ground<'_> {
         let exact = rough.iter().take(CHECKED).filter_map(|&(_, left, top)| rate((left - near.0, top - near.1), SPARSE));
         exact.min_by(|a, b| a.0.total_cmp(&b.0))
     }
+
+    fn difference(&self, view: &View, (left, top): (i32, i32), points: &[(i32, i32)]) -> Option<f32> {
+        let (mut error, mut solid) = (0, 0);
+        for &(column, row) in points {
+            let (x, y) = (left + column, top + row);
+            if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
+                continue;
+            }
+            let there = self.terrain[y as usize * self.width + x as usize];
+            let here = view.terrain[row as usize * VIEW_WIDTH + column as usize];
+            if here != UNSEEN && there != UNSEEN && (here != 0 || there != 0) {
+                solid += 1;
+                error += i32::from((here - there).abs()).min(WORST);
+            }
+        }
+        (solid * 100 >= points.len() as i32 * LEAST_SOLID).then_some(error as f32 / solid as f32)
+    }
+
+    fn locate(&self, view: &View, (across, down): (RangeInclusive<i32>, RangeInclusive<i32>)) -> Option<(i32, i32)> {
+        let points = |apart: usize| -> Vec<(i32, i32)> {
+            let rows = (TOP..BOTTOM).step_by(apart);
+            rows.flat_map(|row| (SIDE..VIEW_WIDTH - SIDE).step_by(apart).map(move |column| (column as i32, row as i32))).collect()
+        };
+        let best_of = |places: Vec<(i32, i32)>, apart: usize, kept: usize| {
+            let points = points(apart);
+            let mut rated: Vec<(f32, (i32, i32))> =
+                places.into_iter().filter_map(|place| Some((self.difference(view, place, &points)?, place))).collect();
+            if rated.len() > kept {
+                rated.select_nth_unstable_by(kept, |a, b| a.0.total_cmp(&b.0));
+                rated.truncate(kept);
+            }
+            rated.sort_by(|a, b| a.0.total_cmp(&b.0));
+            rated
+        };
+        let only_places = |rated: Vec<(f32, (i32, i32))>| rated.into_iter().map(|(_, place)| place).collect();
+        let everywhere = down.flat_map(|y| across.clone().map(move |x| (x, y))).collect();
+        let likely = only_places(best_of(everywhere, GLANCE, LIKELY));
+        let closer = only_places(best_of(likely, ROUGH, CHECKED));
+        best_of(closer, SPARSE, 1).first().filter(|(difference, _)| *difference < SURE).map(|&(_, place)| place)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -199,7 +248,13 @@ fn candidates(marks: &[u8], camera: (i32, i32)) -> Vec<Candidate> {
         })
         .collect();
     let (hats, bodies) = (Sums::new(&hat), Sums::new(&body));
-    let mut scores: Vec<(usize, f32)> = (0..VIEW)
+    let mut is_near_hat = [false; VIEW_HEIGHT];
+    for row in (0..VIEW_HEIGHT).filter(|row| hat[row * VIEW_WIDTH..][..VIEW_WIDTH].contains(&1.0)) {
+        is_near_hat[row.saturating_sub(HAT_REACH)..(row + HAT_REACH + 1).min(VIEW_HEIGHT)].fill(true);
+    }
+    let rows = (0..VIEW_HEIGHT).filter(|&row| is_near_hat[row]);
+    let mut scores: Vec<(usize, f32)> = rows
+        .flat_map(|row| row * VIEW_WIDTH..(row + 1) * VIEW_WIDTH)
         .filter_map(|index| {
             let hat = hats.around(index, (15, 11), (7, 5));
             let score = if hat > 3.0 { hat.min(22.0) + bodies.around(index, (17, 21), (8, 5)).min(12.0) } else { 0.0 };
@@ -463,17 +518,33 @@ pub struct Guide {
     mario: Option<(Candidate, u32)>,
     is_seen: bool,
     doubted: Option<[(i32, i32); 2]>,
+    lost: u32,
+    suspected: Option<(i32, i32)>,
 }
 
 const GOOD: f32 = 14.0;
 const WANDER: i32 = 24;
+const AROUND: i32 = 16;
+const BETWEEN_SEARCHES: u32 = 8;
+const LONG_LOST: u32 = 64;
 
 impl Guide {
     pub fn new(section: Section) -> Self {
         let known = |(&ground, &flags): (&u8, &u8)| if flags & SEEN == 0 { UNSEEN } else { i16::from(ground) };
         let terrain = section.ground.iter().zip(&section.flags).map(known).collect();
         let scenery = scenery(&section);
-        Self { section, scenery, terrain, camera: None, speed: 0, mario: None, is_seen: false, doubted: None }
+        Self {
+            section,
+            scenery,
+            terrain,
+            camera: None,
+            speed: 0,
+            mario: None,
+            is_seen: false,
+            doubted: None,
+            lost: 0,
+            suspected: None,
+        }
     }
 
     pub fn camera(&self) -> Option<(i32, i32)> {
@@ -488,6 +559,30 @@ impl Guide {
         self.mario = start;
         self.is_seen = false;
         self.doubted = None;
+        self.lost = 0;
+        self.suspected = None;
+    }
+
+    fn cameras(&self) -> Option<(RangeInclusive<i32>, RangeInclusive<i32>)> {
+        let range = |values: &dyn Fn(&Step) -> i32| {
+            let ends = self.section.path.iter().map(values);
+            Some(ends.clone().min()? - AROUND..=ends.max()? + AROUND)
+        };
+        Some((range(&|step| step.camera.0)?, range(&|step| step.camera.1)?))
+    }
+
+    fn look_everywhere(&mut self, view: &View) {
+        let ground = Ground { width: self.section.width, height: self.section.height, terrain: &self.terrain };
+        self.lost += 1;
+        if let Some(suspected) = self.suspected.take() {
+            if let Some((_, x, y)) = ground.search(view, suspected, REACH).filter(|found| found.0 < GOOD) {
+                self.begin();
+                self.camera = Some((x, y));
+                self.mario = None;
+            }
+        } else if self.lost.is_multiple_of(if self.lost > LONG_LOST { LONG_LOST } else { BETWEEN_SEARCHES }) {
+            self.suspected = self.cameras().and_then(|cameras| ground.locate(view, cameras));
+        }
     }
 
     pub fn follow(&mut self, view: View, time: u32) -> Option<(i32, i32)> {
@@ -500,7 +595,12 @@ impl Guide {
             let step = self.section.path.get(self.section.path.partition_point(|step| step.time < time))?;
             ground.search(view, step.camera, (WANDER, LIFT)).filter(|found| found.0 < GOOD)
         });
-        let (_, x, y) = found?;
+        let Some((_, x, y)) = found else {
+            self.look_everywhere(view);
+            return None;
+        };
+        self.lost = 0;
+        self.suspected = None;
         if let Some((before, _)) = self.camera {
             self.speed = (x - before).clamp(-FASTEST, FASTEST);
         }

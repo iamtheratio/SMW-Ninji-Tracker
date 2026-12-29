@@ -12,10 +12,11 @@ use ninji_tracker::timer::clock;
 use crate::Window;
 use crate::best_times::TYPED;
 use crate::compare::KnownLevel;
+use crate::import::Import;
 use crate::pace::{Ran, Usual};
 use crate::runs::Fitting;
 use crate::store::{Attempt, LevelName, Store};
-use crate::theme::{INK, QUIET, ask_with, row};
+use crate::theme::{INK, QUIET, ask, ask_with, row};
 use crate::watch::Watch;
 use crate::words::{failure, fill, say};
 
@@ -116,8 +117,40 @@ impl Window {
             });
         });
         if picked != current {
-            let changed = self.change_level(picked.season, picked.number, ui.ctx());
+            self.leave_level(picked.season, picked.number, ui.ctx());
+        }
+        self.ask_to_leave(ui);
+    }
+
+    fn leave_level(&mut self, season: u32, number: u32, context: &egui::Context) {
+        if self.import.as_mut().is_some_and(Import::has_unadded) {
+            self.leaving_for = Some((season, number));
+        } else {
+            let changed = self.change_level(season, number, context);
             self.show_failed_change(changed);
+        }
+    }
+
+    fn ask_to_leave(&mut self, ui: &Ui) {
+        let Some((season, number)) = self.leaving_for else { return };
+        let Some(import) = &self.import else {
+            self.leaving_for = None;
+            self.leave_level(season, number, ui.ctx());
+            return;
+        };
+        let text = if import.is_done() {
+            say(
+                "The imported attempts haven't been added yet. To see them again, come back to this level and pick the same recording.",
+            )
+        } else {
+            say("This stops the import. To continue it, come back to this level and pick the same recording.")
+        };
+        if let Some(confirmed) = ask(ui, say("Switch Level?"), text, say("Switch Level")) {
+            self.leaving_for = None;
+            if confirmed {
+                let changed = self.change_level(season, number, ui.ctx());
+                self.show_failed_change(changed);
+            }
         }
     }
 
@@ -303,12 +336,12 @@ impl Window {
         if answer != Some(true) {
             return;
         }
-        let changed = if form.is_new {
-            self.change_level(form.season, form.number, ui.ctx())
+        if form.is_new {
+            self.leave_level(form.season, form.number, ui.ctx());
         } else {
-            self.number_level(current.id, form.season, form.number)
-        };
-        self.show_failed_change(changed);
+            let changed = self.number_level(current.id, form.season, form.number);
+            self.show_failed_change(changed);
+        }
     }
 
     fn number_level(&mut self, level: i64, season: u32, number: u32) -> Result<(), Box<dyn Error>> {
@@ -397,6 +430,44 @@ mod tests {
             let input = egui::RawInput { events: vec![event], screen_rect: Some(screen), ..Default::default() };
             context.run_ui(input, |ui| window.pages(ui)).textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn switching_levels_during_an_import_asks_first() {
+        let home = empty_home("leave-test");
+        let context = egui::Context::default();
+        dress(&context);
+        let mut window = Window::new(&home.join("none.exe"), &home, &context);
+        window.leave_level(8, 3, &context);
+        assert_eq!(window.current_level().map(|level| level.number), Some(3));
+        let (folder, video) = (window.import_folder(), home.join("run.mkv"));
+        let import = Import::start(Path::new("cmd.exe"), Path::new("none.exe"), video, &folder, &window.folder, context.clone());
+        window.import = Some(import.unwrap());
+        window.leave_level(8, 2, &context);
+        assert_eq!(window.current_level().map(|level| level.number), Some(3));
+        assert!(window.import.is_some() && window.leaving_for == Some((8, 2)));
+        for event in [egui::Event::PointerGone, egui::Event::PointerGone] {
+            let input = egui::RawInput { events: vec![event], ..Default::default() };
+            context.run_ui(input, |ui| window.ask_to_leave(ui)).textures_delta.clear();
+        }
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let input = egui::RawInput { events: vec![escape], ..Default::default() };
+        context.run_ui(input, |ui| window.ask_to_leave(ui)).textures_delta.clear();
+        assert!(window.import.is_some() && window.leaving_for.is_none());
+        assert_eq!(window.current_level().map(|level| level.number), Some(3));
+        window.change_level(8, 2, &context).unwrap();
+        assert!(window.import.is_none() && window.import_folder() != folder);
+        window.leaving_for = Some((8, 3));
+        context.run_ui(egui::RawInput::default(), |ui| window.ask_to_leave(ui)).textures_delta.clear();
+        assert_eq!((window.leaving_for, window.current_level().map(|level| level.number)), (None, Some(3)));
+        drop(window);
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -501,7 +572,7 @@ mod tests {
         assert_eq!((window.session(), window.counts.failed + 1), (session, counts.failed));
         drop(window);
         assert_eq!(open().session(), session);
-        fs::remove_file(home.join("overlay/settings.txt")).unwrap();
+        fs::remove_file(home.join("data/settings.txt")).unwrap();
         assert_eq!(open().current_level(), Some(first));
         fs::remove_dir_all(home).unwrap();
     }

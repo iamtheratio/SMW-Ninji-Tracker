@@ -43,6 +43,11 @@ fn each_scanned_attempt_reaches_the_window() {
     }
     assert_eq!(Scanned::read(&Scanned::length(1173)), Some(Scanned::Length(1173)));
     assert_eq!(Scanned::read(&Scanned::reached(5)), Some(Scanned::Reached(5)));
+    assert_eq!(Scanned::read(&Scanned::unread(240)), Some(Scanned::Unread(240)));
+    assert_eq!(Scanned::read(Scanned::BUILDING_MAP), Some(Scanned::BuildingMap));
+    assert_eq!(Scanned::read(Scanned::PROCESSING), Some(Scanned::Processing));
+    let finish = Ending { outcome: Outcome::Finished, frame: 90, time: 2960, part_one: None };
+    assert_eq!(Scanned::read(&Scanned::seen(&finish)), Some(Scanned::Seen(Outcome::Finished, 2960)));
     for wrong in ["", "found,1,0", "found,1,0,pause", "length,-1", "other,1"] {
         assert_eq!(Scanned::read(wrong), None);
     }

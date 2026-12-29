@@ -19,9 +19,6 @@ Einstellungen
 Language
 Sprache
 
-You can change this in Settings at any time.
-Du kannst das jederzeit in den Einstellungen ändern.
-
 You can change these in Settings at any time.
 Du kannst beides jederzeit in den Einstellungen ändern.
 
@@ -646,14 +643,26 @@ Persönliche Bestzeiten
 Import
 Importieren
 
-Finish a run first, so the app has a map of this level.
-Beende zuerst einen Run, damit die App eine Karte dieses Levels hat.
+Initializing...
+Wird vorbereitet...
 
-Reading Recording
-Aufnahme wird gelesen
+Scanning Video...
+Video wird durchsucht...
 
-Reading Recording: {}%
-Aufnahme wird gelesen: {}%
+Found Attempt {}...
+Versuch {} gefunden...
+
+Unreadable Video: {}
+Nicht lesbares Video: {}
+
+Building Map...
+Karte wird erstellt...
+
+Processing Attempts...
+Versuche werden verarbeitet...
+
+Attempts Found: {}
+Gefundene Versuche: {}
 
 That recording could not be read, or it has no Ninji timer.
 Diese Aufnahme konnte nicht gelesen werden oder enthält keinen Ninji-Timer.
@@ -750,6 +759,63 @@ Diese Aufnahme konnte nicht gelesen werden.
 
 No recording of this attempt was found in your recordings folder. Recording in MP4? Stop recording, then open Watch again. MKV works while you record.
 In deinem Aufnahmeordner wurde keine Aufnahme dieses Versuchs gefunden. Nimmst du in MP4 auf? Beende die Aufnahme und öffne dann Ansehen erneut. MKV funktioniert auch während der Aufnahme.
+
+Your recordings folder could not be opened.
+Dein Aufnahmeordner konnte nicht geöffnet werden.
+
+There are no MKV or MP4 videos in your recordings folder.
+In deinem Aufnahmeordner sind keine MKV- oder MP4-Videos.
+
+The game clock was not found in that recording.
+In dieser Aufnahme wurde die Spieluhr nicht gefunden.
+
+This attempt was not found in that recording.
+In dieser Aufnahme wurde dieser Versuch nicht gefunden.
+
+No finish was found in that recording.
+In dieser Aufnahme wurde kein Zieleinlauf gefunden.
+
+Log
+Protokoll
+
+Open Log
+Protokoll öffnen
+
+The log could not be opened: {}
+Das Protokoll konnte nicht geöffnet werden: {}
+
+Switch Level?
+Level wechseln?
+
+Switch Level
+Level wechseln
+
+This stops the import. To continue it, come back to this level and pick the same recording.
+Das stoppt den Import. Um ihn fortzusetzen, kehre zu diesem Level zurück und wähle dieselbe Aufnahme.
+
+The imported attempts haven't been added yet. To see them again, come back to this level and pick the same recording.
+Die importierten Versuche wurden noch nicht hinzugefügt. Um sie wieder zu sehen, kehre zu diesem Level zurück und wähle dieselbe Aufnahme.
+
+Lost to Deaths {}
+Durch Tode verloren {}
+
+Update
+Aktualisieren
+
+Attempts to Update
+Zu aktualisierende Versuche
+
+Clock Is Cut Off
+Spieluhr ist abgeschnitten
+
+The last digit of the clock is cut off or covered in that recording, so its times could be wrong. Show the whole game in OBS, then record again.
+In dieser Aufnahme ist die letzte Ziffer der Spieluhr abgeschnitten oder verdeckt, deshalb könnten die Zeiten falsch sein. Zeige das ganze Spiel in OBS und nimm neu auf.
+
+From Another Level
+Aus einem anderen Level
+
+Add Anyway
+Trotzdem hinzufügen
 
 That recording is from another level.
 Diese Aufnahme ist aus einem anderen Level.

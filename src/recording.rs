@@ -22,16 +22,26 @@ impl Default for Frame {
     }
 }
 
-pub fn background(program: &Path) -> Command {
+const BELOW_NORMAL_PRIORITY: u32 = 0x4000;
+const IDLE_PRIORITY: u32 = 0x40;
+
+fn hidden(program: &Path, priority: u32) -> Command {
     let mut command = Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const BELOW_NORMAL_PRIORITY: u32 = 0x4000;
         const NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(BELOW_NORMAL_PRIORITY | NO_WINDOW);
+        command.creation_flags(priority | NO_WINDOW);
     }
     command
+}
+
+pub fn background(program: &Path) -> Command {
+    hidden(program, BELOW_NORMAL_PRIORITY)
+}
+
+pub fn unhurried(program: &Path) -> Command {
+    hidden(program, IDLE_PRIORITY)
 }
 
 pub(crate) fn quiet(ffmpeg: &Path) -> Command {
@@ -124,7 +134,7 @@ impl Follower {
             Source::Live(name) => live_options(name)?,
             Source::Video(path) => video_options(path, ANY_DECODER)?,
         };
-        Self::read(ffmpeg, input_options, &area.map(|area| area.crop()).unwrap_or_default())
+        Self::read(background(ffmpeg), input_options, &area.map(|area| area.crop()).unwrap_or_default())
     }
 
     pub fn start_steady(ffmpeg: &Path, video: &Path, part: Option<(u32, u32)>) -> io::Result<Self> {
@@ -133,14 +143,34 @@ impl Follower {
             options.extend(["-ss".to_owned(), from.to_string(), "-t".to_owned(), seconds.to_string()].map(OsString::from));
         }
         options.extend(video_options(video, if part.is_some() { QUICK_TO_START } else { ANY_DECODER })?);
-        Self::read(ffmpeg, options, &format!("fps={FRAMES_PER_SECOND},"))
+        Self::read(background(ffmpeg), options, &format!("fps={FRAMES_PER_SECOND},"))
     }
 
-    fn read(ffmpeg: &Path, input_options: Vec<OsString>, first: &str) -> io::Result<Self> {
+    fn start_part(ffmpeg: &Path, video: &Path, flags: &[&str], first: &str) -> io::Result<Self> {
+        let options = flags.iter().map(OsString::from).chain(video_options(video, QUICK_TO_START)?).collect();
+        Self::read(unhurried(ffmpeg), options, first)
+    }
+
+    pub fn start_at(ffmpeg: &Path, video: &Path, from: u32) -> io::Result<Self> {
+        let flags = ["-filter_threads", "1", "-ss", &from.to_string(), "-threads", "2"];
+        Self::start_part(ffmpeg, video, &flags, &format!("fps={FRAMES_PER_SECOND}:start_time=0,"))
+    }
+
+    pub fn start_keyframes(ffmpeg: &Path, video: &Path, from: u32, seconds: u32) -> io::Result<Self> {
+        let flags = ["-ss", &from.to_string(), "-skip_frame", "nokey"];
+        Self::start_part(ffmpeg, video, &flags, &format!("trim=end={seconds},"))
+    }
+
+    pub fn start_between(ffmpeg: &Path, video: &Path, from: u32, seconds: u32) -> io::Result<Self> {
+        let first = format!("trim=end={seconds},fps={FRAMES_PER_SECOND}:start_time=0,");
+        Self::start_part(ffmpeg, video, &["-ss", &from.to_string()], &first)
+    }
+
+    fn read(mut command: Command, input_options: Vec<OsString>, first: &str) -> io::Result<Self> {
         let fit = format!("scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:flags=area");
         let scale = format!("{first}{fit},pad={WIDTH}:{HEIGHT}:-1:-1,setsar=1");
-        let mut child = quiet(ffmpeg)
-            .args(["-v", "error"])
+        let mut child = command
+            .args(["-hide_banner", "-v", "error"])
             .args(input_options)
             .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &scale, "-fps_mode", "passthrough"])
             .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])

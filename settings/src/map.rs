@@ -192,7 +192,7 @@ pub fn draw_waiting(painter: &Painter, area: Rect, look: &Look, scale: f32) {
     if look.chart {
         let section = Section { width: NO_LEVEL_SCREENS * SCREEN as usize, ..Section::default() };
         let level = Level { total: 0, sections: vec![section] };
-        let known = KnownLevel { recorded: level.run(), level, pictures: Vec::new() };
+        let known = KnownLevel { recorded: level.run(), level, pictures: Vec::new(), lines: Vec::new() };
         let run = Run { known: &known, spot: None, line: &[], worst: None, slow: SlowSpots::default(), icons: [None; 2] };
         draw_chart(painter, chart, look, &run, zoom);
     }

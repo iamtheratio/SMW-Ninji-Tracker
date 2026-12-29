@@ -1,5 +1,7 @@
 /target/
 /dist/
+/data/
+/logs/
 /overlay/
 *.mkv
 *.mp4

@@ -10,6 +10,7 @@ use ninji_tracker::level::Level;
 use ninji_tracker::overlay::{keep_ended, run_file, save_run};
 use ninji_tracker::timeline::worst;
 use ninji_tracker::timer::clock;
+use ninji_tracker::trace::last_tries;
 
 use crate::Window;
 use crate::compare::KnownLevel;
@@ -114,7 +115,11 @@ impl LevelData {
 
     pub fn find_worst(&mut self, folder: &Path) {
         let latest = self.runs.last().and_then(|&(attempt, _)| Level::load(&run_file(folder, attempt)));
-        self.worst = self.level.as_ref().zip(latest).and_then(|(known, run)| worst(&run, &known.level));
+        self.worst = self
+            .level
+            .as_ref()
+            .zip(latest)
+            .and_then(|(known, run)| worst(&last_tries(&known.level, &run), &last_tries(&known.level, &known.level)));
     }
 }
 
@@ -199,7 +204,7 @@ impl Window {
         }
         let Some(known) = &mut self.now.level else { return };
         let run = chosen.and_then(|attempt| Level::load(&run_file(&self.folder, attempt)));
-        known.level.follow_run(run.as_ref().unwrap_or(&known.recorded));
+        known.follow_run(run.as_ref());
         self.line.clear();
         self.compared = Some(chosen);
         self.now.find_worst(&self.folder);

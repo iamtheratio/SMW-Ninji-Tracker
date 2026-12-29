@@ -1,12 +1,16 @@
-use eframe::egui::{self, Align2, Color32, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Color32, ColorImage, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui,
+    pos2, vec2,
+};
 use ninji_tracker::attempts::Outcome;
-use ninji_tracker::level::{Level, SCREEN, is_leap};
+use ninji_tracker::level::{Level, SCREEN};
 use ninji_tracker::overlay::run_file;
 use ninji_tracker::timeline::{Pace, SlowSpot, Stage};
 use ninji_tracker::timer::clock;
+use ninji_tracker::trace::{Trace, last_tries, trace_run, without_deaths};
 
 use crate::Window;
-use crate::compare::KnownLevel;
+use crate::compare::{KnownLevel, draw_path};
 use crate::live::key;
 use crate::map::{BEHIND, color, start};
 use crate::pace::compared;
@@ -18,15 +22,20 @@ const CHART: f32 = 150.0;
 const BETWEEN: f32 = 10.0;
 const LEAST_RANGE: f32 = 50.0;
 const CURVE_STEPS: usize = 8;
+const ICONS: [(&str, usize, &[u8]); 2] =
+    [("skull", 16, include_bytes!("../../assets/skull.rgba")), ("reset", 18, include_bytes!("../../assets/reset.rgba"))];
 
 pub struct Review {
     name: String,
     known: KnownLevel,
     run: Level,
+    lines: Vec<Trace>,
     failed: bool,
+    lost: u32,
     paces: Vec<(usize, Pace)>,
     spots: Vec<SlowSpot>,
     look_at: Option<(usize, i32)>,
+    icons: Option<[TextureHandle; 2]>,
 }
 
 pub fn signed(gap: i32) -> String {
@@ -73,13 +82,22 @@ impl Review {
         (start(&self.known.level, section) + x as f32) * scale
     }
 
-    fn draw_path(&self, painter: &Painter, area: Rect, scale: f32, run: &Level, tint: Color32) {
-        for (index, section) in run.sections.iter().enumerate() {
-            let places: Vec<_> = section.path.iter().filter_map(|step| Some((step.time, step.mario?))).collect();
-            for piece in places.chunk_by(|&(before, from), &(after, to)| !is_leap((before, from.0), (after, to.0))) {
-                let at = |&(_, (x, y)): &(u32, (i32, i32))| area.min + vec2(self.across(index, x, scale), y as f32 * scale);
-                painter.line(smooth(&piece.iter().map(at).collect::<Vec<_>>()), Stroke::new(2.0, tint));
-            }
+    fn at(&self, area: Rect, section: usize, (x, y): (i32, i32), scale: f32) -> Pos2 {
+        area.min + vec2(self.across(section, x, scale), y as f32 * scale)
+    }
+
+    fn draw_icon(&self, painter: &Painter, icon: usize, middle: Pos2) {
+        let Some(icons) = &self.icons else { return };
+        let screen = painter.pixels_per_point();
+        let size = icons[icon].resolution_vec2() * screen.round().max(1.0) / screen;
+        let corner = ((middle - size / 2.0) * screen).round() / screen;
+        painter.image(icons[icon].id(), Rect::from_min_size(corner, size), WHOLE, Color32::WHITE);
+    }
+
+    fn draw_path(&self, painter: &Painter, area: Rect, scale: f32, sections: &[Trace], tint: Color32) {
+        for (index, trace) in sections.iter().enumerate() {
+            let at = |&place: &(i32, i32)| self.at(area, index, place, scale);
+            draw_path(painter, trace, tint, |points| smooth(&points.iter().map(at).collect::<Vec<_>>()));
         }
     }
 
@@ -92,19 +110,19 @@ impl Review {
         }
         self.draw_screens(painter, area, scale, true);
         self.draw_bands(painter, area, scale);
-        self.draw_path(painter, area, scale, level, QUIET);
-        self.draw_path(painter, area, scale, &self.run, ACCENT);
+        self.draw_path(painter, area, scale, &self.known.lines, QUIET);
+        self.draw_path(painter, area, scale, &self.lines, ACCENT);
+        for (index, trace) in self.lines.iter().enumerate() {
+            for &death in &trace.deaths {
+                self.draw_icon(painter, 0, self.at(area, index, death, scale));
+            }
+        }
         for spot in &self.spots {
             let middle = area.left() + self.across(spot.section, spot.middle(), scale);
             words(painter, pos2(middle, area.bottom() - 4.0), Align2::CENTER_BOTTOM, &signed(spot.loss));
         }
         if let Some((index, (x, y))) = self.run.last_place().filter(|_| self.failed) {
-            let at = area.min + vec2(self.across(index, x, scale), y as f32 * scale);
-            for (width, tint) in [(6.0, SUNKEN), (3.0, INK)] {
-                for arm in [vec2(7.0, 7.0), vec2(7.0, -7.0)] {
-                    painter.line_segment([at - arm, at + arm], Stroke::new(width, tint));
-                }
-            }
+            self.draw_icon(painter, 1, self.at(area, index, (x, y), scale));
         }
     }
 
@@ -148,6 +166,12 @@ impl Review {
     }
 
     fn draw(&mut self, ui: &mut Ui, height: f32) {
+        self.icons.get_or_insert_with(|| {
+            ICONS.map(|(name, side, pixels)| {
+                let image = ColorImage::from_rgba_unmultiplied([side; 2], pixels);
+                ui.ctx().load_texture(name, image, TextureOptions::NEAREST)
+            })
+        });
         let tallest = self.tallest();
         let scale = (height * 0.45 / tallest).clamp(1.0, 2.0);
         let width = self.across(self.known.level.sections.len(), 0, scale);
@@ -215,15 +239,20 @@ impl Window {
         let stage = if failed { Stage::Failed } else { Stage::Finished };
         let begun = run.sections.first().and_then(|section| section.path.iter().find_map(|step| step.mario));
         let begun = begun.map(|(x, _)| (0, Pace { x, gap: 0, is_settled: true }));
-        let (line, spots) = compared(&run, &known.level, stage);
+        let lines = trace_run(&known.level, &run);
+        let (counted, lost) = without_deaths(&run, &lines);
+        let (line, spots) = compared(&counted, &last_tries(&known.level, &known.level), stage);
         self.review = Some(Review {
             name: describe(attempt),
             paces: begun.into_iter().chain(line).collect(),
             spots,
+            lines,
+            lost,
             known: known.clone(),
             run,
             failed,
             look_at: Some((0, 0)),
+            icons: None,
         });
     }
 
@@ -238,6 +267,9 @@ impl Window {
         ui.horizontal(|ui| {
             key(ui, ACCENT, say("This Attempt"));
             key(ui, QUIET, &fill("Compared With {}", &[&clock(review.known.level.total)]));
+            if review.lost > 0 {
+                key(ui, INK, &fill("Lost to Deaths {}", &[&clock(review.lost)]));
+            }
         });
         ui.add_space(8.0);
         let height = ui.available_height();

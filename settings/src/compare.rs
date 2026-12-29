@@ -2,13 +2,17 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Child, Stdio};
 
-use eframe::egui::{self, Color32, ColorImage, RichText, Sense, Stroke, TextureHandle, TextureOptions, Ui, pos2, vec2};
+use eframe::egui::{
+    self, Color32, ColorImage, Painter, Pos2, RichText, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, pos2, vec2,
+};
 use ninji_tracker::config::Against;
 use ninji_tracker::icons::{self, IMAGE_KINDS, Icon};
 use ninji_tracker::level::{Level, SCREEN, Section};
 use ninji_tracker::overlay::{LEVEL, remove_level};
+use ninji_tracker::reader::COMPARE_LOG;
 use ninji_tracker::recording::background;
 use ninji_tracker::timer::clock;
+use ninji_tracker::trace::{Point, Trace, trace_run};
 
 use crate::Window;
 use crate::theme::{ACCENT, CONTROL, INK, QUIET, SUNKEN, WHOLE, display, location, room_for, row_button, section, title};
@@ -17,6 +21,10 @@ use crate::words::{self, failure, fill, say};
 
 const LONGEST_REASON: u64 = 500;
 const TILE: f32 = 56.0;
+const BETWEEN_DOTS: f32 = 12.0;
+const CLOSEST: f32 = 0.5;
+const DARKER: f32 = 0.55;
+const DOT: f32 = 1.5;
 
 pub struct Study(Child);
 
@@ -40,6 +48,7 @@ pub struct KnownLevel {
     pub recorded: Level,
     pub level: Level,
     pub pictures: Vec<TextureHandle>,
+    pub lines: Vec<Trace>,
 }
 
 impl KnownLevel {
@@ -53,13 +62,33 @@ impl KnownLevel {
             context.load_texture(format!("{name}-{number}"), image, TextureOptions::LINEAR)
         };
         let pictures = level.sections.iter().enumerate().map(picture).collect();
-        Self { recorded: level.run(), level, pictures }
+        Self { recorded: level.run(), lines: trace_run(&level, &level), level, pictures }
+    }
+
+    pub fn follow_run(&mut self, run: Option<&Level>) {
+        self.level.follow_run(run.unwrap_or(&self.recorded));
+        self.lines = trace_run(&self.level, &self.level);
     }
 }
 
 fn icon_texture(folder: &Path, icon: &Icon, context: &egui::Context) -> Option<TextureHandle> {
     let image = ColorImage::from_rgba_unmultiplied([icons::SIZE; 2], &icon.pixels(folder)?);
     Some(context.load_texture(icon.name(), image, TextureOptions::LINEAR))
+}
+
+pub fn draw_path(painter: &Painter, trace: &Trace, tint: Color32, place: impl Fn(&[Point]) -> Vec<Pos2>) {
+    for (number, lines) in trace.tries.iter().enumerate() {
+        let has_died = number < trace.deaths.len();
+        let tint = if has_died { tint.lerp_to_gamma(SUNKEN, DARKER) } else { tint };
+        for mut points in lines.iter().map(|line| place(line)) {
+            points.dedup_by(|next, kept| next.distance(*kept) < CLOSEST);
+            if number == 0 {
+                painter.line(points, Stroke::new(2.0, tint));
+            } else {
+                painter.extend(Shape::dotted_line(&points, tint, BETWEEN_DOTS, DOT));
+            }
+        }
+    }
 }
 
 pub fn section_map(ui: &mut Ui, known: &KnownLevel, index: usize, scale: f32, with_path: bool) -> egui::Rect {
@@ -75,9 +104,9 @@ pub fn section_map(ui: &mut Ui, known: &KnownLevel, index: usize, scale: f32, wi
     if !with_path {
         return rect;
     }
-    let points = section.path.iter().filter_map(|step| step.mario);
-    let line = points.map(|(x, y)| rect.min + vec2(x as f32, y as f32) * scale).collect();
-    painter.line(line, Stroke::new(2.0, ACCENT));
+    draw_path(&painter, &known.lines[index], ACCENT, |points| {
+        points.iter().map(|&(x, y)| rect.min + vec2(x as f32, y as f32) * scale).collect()
+    });
     rect
 }
 
@@ -228,6 +257,7 @@ impl Window {
         let Some(Ok(Some(ended))) = self.study.as_mut().map(|study| study.0.try_wait()) else {
             return;
         };
+        self.log.take_in("Compare", &self.folder.join(COMPARE_LOG), "The recording could not be read");
         let mut reason = String::new();
         if let Some(output) = self.study.take().and_then(|mut study| study.0.stdout.take()) {
             drop(output.take(LONGEST_REASON).read_to_string(&mut reason));

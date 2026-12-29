@@ -40,7 +40,7 @@ pub fn reason(english: &str) -> String {
 }
 
 pub fn of_windows() -> Language {
-    let answer = registry(r"HKCU\Control Panel\International", "LocaleName").unwrap_or_default();
+    let answer = registry(r"HKCU\Control Panel\International", Some("LocaleName")).unwrap_or_default();
     answer.split_whitespace().last().and_then(Language::from_code).unwrap_or_default()
 }
 
@@ -77,7 +77,7 @@ mod tests {
         let named =
             named.chain(crate::PAGES.map(|(_, name)| name)).chain(crate::store::COLUMNS).chain(crate::setup::FFMPEG_STEPS);
         let named = named.chain([Outcome::Failed, Outcome::Finished].map(crate::store::result)).chain(LABELS);
-        let named = named.chain([Status::WaitingForCamera, Status::LookingForTimer].map(Status::text));
+        let named = named.chain([Status::WaitingForCamera, Status::LookingForTimer, Status::ClockCutOff].map(Status::text));
         let named = named.chain(["Capture Card", "Virtual Camera", "Mushroom", "Skull Platform"]);
         let needed: Vec<&str> = spoken.into_iter().chain(named).collect();
         for words in Language::ALL.into_iter().filter_map(Language::words) {

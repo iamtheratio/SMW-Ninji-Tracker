@@ -16,6 +16,10 @@ const CROPPED_BELOW: f32 = 40.0;
 const REFINED: usize = 12;
 const ROWS_BELOW_TOTAL: usize = 2;
 const ENOUGH_CELLS: usize = 4;
+const LAST_CELL: usize = 7;
+const HALF_A_DIGIT: usize = 4;
+const UNSEEN: f32 = 0.06;
+const DISTINCT: f32 = 0.02;
 const OUTLINED: [[bool; 64]; 10] = outlined();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +49,22 @@ pub struct Place {
 impl Place {
     pub fn write(&self) -> String {
         format!("{},{},{},{}\n", self.left, self.top, self.wide, self.tall)
+    }
+
+    fn sees(&self, column: usize) -> bool {
+        self.left + (TIMER_X + column as f32 + 0.5) * self.wide - 0.5 <= WIDTH as f32 - 1.0
+    }
+
+    fn seen_of_last(&self) -> usize {
+        (LAST_CELL * 8..(LAST_CELL + 1) * 8).filter(|&column| self.sees(column)).count()
+    }
+
+    pub fn is_cut(&self) -> bool {
+        self.seen_of_last() < 8
+    }
+
+    pub fn is_cut_off(&self) -> bool {
+        self.seen_of_last() < HALF_A_DIGIT
     }
 
     pub fn parse(text: &str) -> Option<Self> {
@@ -95,7 +115,7 @@ fn level(frame: &[u8], x: f32, y: f32) -> f32 {
 fn cell_errors(frame: &[u8], place: Place, row: Row, cell: usize) -> [f32; 10] {
     let (mut errors, mut compared) = ([0.0; 10], [0.0; 10]);
     for down in 0..8 {
-        for across in 0..8 {
+        for across in (0..8).filter(|across| place.sees(cell * 8 + across)) {
             let x = place.left + (TIMER_X + (cell * 8 + across) as f32 + 0.5) * place.wide - 0.5;
             let y = place.top + ((row as usize + down) as f32 + 0.5) * place.tall - 0.5;
             let seen = level(frame, x, y);
@@ -108,7 +128,7 @@ fn cell_errors(frame: &[u8], place: Place, row: Row, cell: usize) -> [f32; 10] {
         }
     }
     for (error, count) in errors.iter_mut().zip(compared) {
-        *error /= count;
+        *error = if count > 0.0 { *error / count } else { 1.0 };
     }
     errors
 }
@@ -123,11 +143,20 @@ fn closest(errors: &[f32; 10]) -> (u32, f32) {
     best
 }
 
+fn is_distinct(errors: &[f32; 10], value: u32, error: f32) -> bool {
+    (0..).zip(errors).all(|(digit, &other)| digit == value || other - error >= DISTINCT)
+}
+
 fn read_with_error(frame: &[u8], place: Place, row: Row) -> Option<(f32, u32)> {
+    if place.is_cut_off() {
+        return None;
+    }
     let (mut digits, mut total_error) = ([0; 6], 0.0);
     for (digit, cell) in digits.iter_mut().zip(CELLS) {
-        let (value, error) = closest(&cell_errors(frame, place, row, cell));
-        if error > CLEAR {
+        let errors = cell_errors(frame, place, row, cell);
+        let (value, error) = closest(&errors);
+        let is_sure = cell != LAST_CELL || !place.is_cut() || is_distinct(&errors, value, error);
+        if error > CLEAR || !is_sure {
             return None;
         }
         *digit = value;
@@ -166,9 +195,7 @@ fn nearby(place: Place) -> impl Iterator<Item = Place> {
 }
 
 fn closest_nearby(frame: &[u8], place: Place, row: Row) -> Option<(f32, u32)> {
-    nearby(place)
-        .filter_map(|place| read_with_error(frame, place, row))
-        .min_by(|a, b| a.0.total_cmp(&b.0))
+    nearby(place).filter_map(|place| read_with_error(frame, place, row)).min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 pub fn read_nearby(frame: &[u8], place: Place, row: Row) -> Option<u32> {
@@ -195,11 +222,19 @@ pub fn on_total(frame: &[u8], mut place: Place) -> Place {
     place
 }
 
+fn reads_all_but_last(frame: &[u8], place: Place) -> bool {
+    let is_clear = |&cell: &usize| closest(&cell_errors(frame, place, Row::Total, cell)).1 <= CLEAR;
+    CELLS.iter().filter(|&&cell| cell != LAST_CELL).all(is_clear)
+}
+
 fn misfit(frame: &[u8], place: Place) -> f32 {
     CELLS
         .iter()
         .enumerate()
         .map(|(order, &cell)| {
+            if cell == LAST_CELL && place.is_cut_off() {
+                return UNSEEN;
+            }
             let errors = cell_errors(frame, place, Row::Total, cell);
             if order < 2 { errors[0] } else { closest(&errors).1 }
         })
@@ -265,7 +300,7 @@ fn candidates(frame: &[u8], wide: f32, tall: f32, points: &[Point], found: &mut 
         })
         .collect();
     let first_x = (TIMER_X * wide - SLACK).max(0.0) as usize;
-    let last_x = (WIDTH as f32 + SLACK - 64.0 * wide).min(WIDTH as f32 - 16.0 * wide - 1.0) as usize;
+    let last_x = (WIDTH as f32 - (LAST_CELL * 8) as f32 * wide) as usize;
     let first_y = (8.0 * tall - SLACK).max(0.0) as usize;
     let last_y = (HEIGHT as f32 + CROPPED_BELOW - 216.0 * tall).clamp(0.0, HEIGHT as f32 - 8.0 * tall - 1.0) as usize;
     for y in first_y..=last_y {
@@ -294,7 +329,7 @@ fn candidates_of(frame: &[u8], sizes: &[usize], points: &[Point]) -> Vec<(f32, P
         let tall = 1.2 + size as f32 * 0.07;
         for ratio in 0..9 {
             let wide = tall * (0.9 + ratio as f32 * 0.05);
-            if 256.0 * wide <= WIDTH as f32 + SLACK {
+            if (TIMER_X + (LAST_CELL * 8) as f32) * wide <= WIDTH as f32 + SLACK {
                 candidates(frame, wide, tall, points, &mut found);
             }
         }
@@ -310,6 +345,14 @@ pub fn find(frame: &[u8]) -> Option<Place> {
         searches.into_iter().flat_map(|search| search.join().unwrap_or_default()).collect()
     });
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut refined = found.into_iter().take(REFINED).map(|(_, place)| refine(frame, place));
-    refined.find(|&place| read(frame, place, Row::Total).is_some()).map(|place| on_total(frame, place))
+    let mut cut_off = None;
+    for place in found.into_iter().take(REFINED).map(|(_, place)| refine(frame, place)) {
+        if read(frame, place, Row::Total).is_some() {
+            return Some(on_total(frame, place));
+        }
+        if cut_off.is_none() && place.is_cut_off() && reads_all_but_last(frame, place) {
+            cut_off = Some(place);
+        }
+    }
+    cut_off
 }

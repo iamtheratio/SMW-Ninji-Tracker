@@ -110,20 +110,21 @@ fn a_regenerated_map_keeps_the_run_being_raced() {
 
 #[test]
 fn a_map_is_put_away_with_its_level_and_comes_back() {
-    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/put-away-test");
-    drop(fs::remove_dir_all(&folder));
+    let home = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/put-away-test");
+    let folder = home.join("data");
+    drop(fs::remove_dir_all(&home));
     fs::create_dir_all(&folder).unwrap();
     let map = Level { total: 1000, sections: vec![section(), section()] };
     write_level(&folder, &map).unwrap();
     put_away(&folder, 1).unwrap();
-    assert!(!folder.join(LEVEL).exists() && !folder.join("level-1.bmp").exists());
+    assert!(!folder.join(LEVEL).exists() && !home.join("overlay/level-1.bmp").exists());
     bring_back(&folder, 2).unwrap();
     assert!(!folder.join(LEVEL).exists() && level_file(&folder, 1).exists());
     put_away(&folder, 2).unwrap();
     bring_back(&folder, 1).unwrap();
     assert_eq!(Level::load(&folder.join(LEVEL)), Some(map));
-    assert!(folder.join("level-1.bmp").exists() && !level_file(&folder, 1).exists());
-    fs::remove_dir_all(folder).unwrap();
+    assert!(home.join("overlay/level-1.bmp").exists() && !level_file(&folder, 1).exists());
+    fs::remove_dir_all(home).unwrap();
 }
 
 #[test]

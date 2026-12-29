@@ -1,9 +1,10 @@
 use std::ffi::OsStr;
-use std::io::{self, Read};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::rc::Rc;
-use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Instant;
 
 use eframe::egui::{
@@ -13,12 +14,12 @@ use ninji_tracker::attempts::Outcome;
 use ninji_tracker::config::{PLAYBACK_SPEEDS, Watched};
 use ninji_tracker::level::{Level, SCREEN};
 use ninji_tracker::overlay::{LEVEL, run_file};
+use ninji_tracker::reader::WATCH_LOG;
 use ninji_tracker::recording::{FOOTAGE, Footage, background};
 use ninji_tracker::replay::{RUN, Replay};
 use ninji_tracker::timeline::{FRAMES_PER_SECOND, Timeline, gap_at, gaps};
 use ninji_tracker::timer::{Place, clock};
 
-use crate::Window;
 use crate::compare::{KnownLevel, section_map};
 use crate::map::{color, mark, rival};
 use crate::store::{Attempt, result, shown};
@@ -26,9 +27,9 @@ use crate::theme::{
     ACCENT, INK, QUIET, SUNKEN, WHOLE, choice, display, location, main_button, note, room_for, row, row_button, section, title,
 };
 use crate::words::{self, failure, fill, say};
+use crate::{Window, lines_of};
 
 const FOLDER: &str = "watch";
-const LONGEST_ANSWER: u64 = 4096;
 const MOST_SCREENS: i32 = 40;
 const AFTER_THE_END: u32 = 60;
 const MOST_SKIPPED: u32 = 6;
@@ -64,6 +65,10 @@ struct Reading {
     child: Child,
     map: Option<PathBuf>,
     remember: Option<(PathBuf, u64)>,
+    lines: Receiver<String>,
+    trying: Option<String>,
+    percent: Option<String>,
+    answer: String,
 }
 
 impl Reading {
@@ -77,8 +82,36 @@ impl Reading {
     ) -> io::Result<Self> {
         let mut command = background(program);
         command.arg(mode).args(given).args(&map).args(saved);
-        let child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-        Ok(Self { child, map, remember })
+        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+        let lines = lines_of(child.stdout.take(), Some, || ());
+        Ok(Self { child, map, remember, lines, trying: None, percent: None, answer: String::new() })
+    }
+
+    fn hear(&mut self, line: String) {
+        if let Some(name) = line.strip_prefix("trying,") {
+            self.trying = Some(name.to_owned());
+            self.percent = None;
+        } else if let Some(percent) = line.strip_prefix("read,") {
+            self.percent = Some(format!("{percent}%"));
+        } else {
+            self.answer = line;
+        }
+    }
+
+    fn listen(&mut self) {
+        while let Ok(line) = self.lines.try_recv() {
+            self.hear(line);
+        }
+    }
+
+    fn hear_out(&mut self) {
+        while let Ok(line) = self.lines.recv() {
+            self.hear(line);
+        }
+    }
+
+    fn progress(&self, doing: &str) -> String {
+        [Some(doing), self.trying.as_deref(), self.percent.as_deref()].into_iter().flatten().collect::<Vec<_>>().join("\n")
     }
 }
 
@@ -239,6 +272,10 @@ impl Default for Watch {
 }
 
 impl Watch {
+    pub fn problems(&self) -> [Option<String>; 2] {
+        self.sides.each_ref().map(|side| side.problem.clone())
+    }
+
     fn pair(&self) -> Option<[&Loaded; 2]> {
         Some([self.sides[0].loaded.as_ref()?, self.sides[1].loaded.as_ref()?])
     }
@@ -459,6 +496,16 @@ fn watch_folder(folder: &Path, index: usize) -> PathBuf {
     folder.join(FOLDER).join((index + 1).to_string())
 }
 
+impl Window {
+    pub fn forget_replays(&mut self, attempts: &[i64]) {
+        for &attempt in attempts {
+            drop(fs::remove_dir_all(found_folder(&self.folder, attempt)));
+        }
+        let is_changed = |side: &&mut Side| side.attempt.is_some_and(|attempt| attempts.contains(&attempt));
+        self.watch.sides.iter_mut().filter(is_changed).for_each(Side::forget);
+    }
+}
+
 fn found_folder(folder: &Path, attempt: i64) -> PathBuf {
     folder.join(FOLDER).join(format!("attempt-{attempt}"))
 }
@@ -651,18 +698,22 @@ impl Window {
     fn check_readings(&mut self, context: &egui::Context) {
         for index in 0..2 {
             let side = &mut self.watch.sides[index];
+            side.reading.iter_mut().for_each(Reading::listen);
             let Some(Ok(Some(ended))) = side.reading.as_mut().map(|reading| reading.child.try_wait()) else {
                 continue;
             };
             let Some(mut reading) = side.reading.take() else { continue };
-            let mut reason = String::new();
-            if let Some(output) = reading.child.stdout.take() {
-                drop(output.take(LONGEST_ANSWER).read_to_string(&mut reason));
-            }
+            reading.hear_out();
             let folder = watch_folder(&self.folder, index);
-            let reason = reason.trim();
+            let reason = reading.answer.trim();
+            let asked = side.file.as_ref().filter(|_| side.kind == Kind::Recording).and_then(|file| file.file_name());
+            let asked = asked.map_or_else(String::new, |name| format!("Recording: {}\n", name.to_string_lossy()));
+            let result = if ended.success() { "found" } else { reason };
+            let details = format!("{asked}Result: {result}");
+            self.log.take_in(&format!("Watch, Video {}", index + 1), &folder.join(WATCH_LOG), &details);
             let Some(replay) = Replay::load(&folder).filter(|_| ended.success()) else {
-                side.problem = Some(words::reason(if reason.is_empty() { "That recording could not be read." } else { reason }));
+                let problem = words::reason(if reason.is_empty() { "That recording could not be read." } else { reason });
+                side.problem = Some(reading.trying.iter().fold(problem, |text, name| format!("{text}\n{name}")));
                 continue;
             };
             let video = side.file.clone().filter(|_| side.kind == Kind::Recording).unwrap_or_else(|| PathBuf::from(reason));
@@ -799,12 +850,9 @@ impl Window {
                 ui.painter().image(picture.id(), area, WHOLE, Color32::WHITE);
             }
             _ => {
-                let waiting = side.reading.is_some().then_some(if side.kind == Kind::Attempt {
-                    say("Finding your recording")
-                } else {
-                    say("Reading your video")
-                });
-                if let Some(text) = side.problem.as_deref().or(waiting) {
+                let doing = if side.kind == Kind::Attempt { say("Finding your recording") } else { say("Reading your video") };
+                let waiting = side.reading.as_ref().map(|reading| reading.progress(doing));
+                if let Some(text) = side.problem.clone().or(waiting) {
                     let text = RichText::new(text).color(if side.problem.is_some() { INK } else { QUIET });
                     ui.put(area.shrink(24.0), egui::Label::new(text).wrap());
                 }

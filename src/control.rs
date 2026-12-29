@@ -81,16 +81,18 @@ pub enum Status {
     WaitingForCamera,
     LookingForTimer,
     Counting,
+    ClockCutOff,
 }
 
 impl Status {
-    const ALL: [Self; 3] = [Self::WaitingForCamera, Self::LookingForTimer, Self::Counting];
+    const ALL: [Self; 4] = [Self::WaitingForCamera, Self::LookingForTimer, Self::Counting, Self::ClockCutOff];
 
     pub const fn text(self) -> &'static str {
         match self {
             Self::WaitingForCamera => "No Game Video Yet",
             Self::LookingForTimer => "Start a Run to Begin",
             Self::Counting => "Counting",
+            Self::ClockCutOff => "Clock Is Cut Off",
         }
     }
 }
@@ -149,6 +151,12 @@ pub struct Found {
 pub enum Scanned {
     Length(u32),
     Reached(u32),
+    Seen(Outcome, u32),
+    BuildingMap,
+    Processing,
+    Refused,
+    Proven,
+    Unread(u32),
     Found(Found),
 }
 
@@ -161,6 +169,19 @@ impl Scanned {
         format!("reached,{second}")
     }
 
+    pub fn unread(seconds: u32) -> String {
+        format!("unread,{seconds}")
+    }
+
+    pub const BUILDING_MAP: &str = "doing,map";
+    pub const PROCESSING: &str = "doing,paths";
+    pub const REFUSED: &str = "doing,refused";
+    pub const PROVEN: &str = "doing,proven";
+
+    pub fn seen(ending: &Ending) -> String {
+        format!("seen,{},{}", u8::from(ending.is_finish()), ending.time)
+    }
+
     pub fn found(second: u32, path: Option<u32>, ended: &str) -> String {
         format!("found,{second},{},{ended}", path.unwrap_or(0))
     }
@@ -169,7 +190,19 @@ impl Scanned {
         let (kind, rest) = line.split_once(',')?;
         match kind {
             "length" => rest.parse().ok().map(Self::Length),
+            "unread" => rest.parse().ok().map(Self::Unread),
             "reached" => rest.parse().ok().map(Self::Reached),
+            "doing" => match line {
+                Self::BUILDING_MAP => Some(Self::BuildingMap),
+                Self::PROCESSING => Some(Self::Processing),
+                Self::REFUSED => Some(Self::Refused),
+                Self::PROVEN => Some(Self::Proven),
+                _ => None,
+            },
+            "seen" => {
+                let [finished, time] = numbers::<u32, 2>(rest)?;
+                Some(Self::Seen(if finished == 1 { Outcome::Finished } else { Outcome::Failed }, time))
+            }
             "found" => {
                 let mut parts = rest.splitn(3, ',');
                 let (second, path) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);

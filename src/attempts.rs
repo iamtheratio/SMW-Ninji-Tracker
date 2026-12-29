@@ -1,3 +1,4 @@
+use crate::proof::Proof;
 use crate::timer::{self, Place, Row, SHORTEST_PART};
 
 const SEARCH_EVERY: u64 = 300;
@@ -31,6 +32,12 @@ pub struct Ending {
     pub part_one: Option<u32>,
 }
 
+impl Ending {
+    pub fn is_finish(&self) -> bool {
+        self.outcome == Outcome::Finished
+    }
+}
+
 #[derive(Default)]
 pub struct Watcher {
     places: Vec<Place>,
@@ -48,15 +55,60 @@ pub struct Watcher {
     streak_start: u32,
     jumped: bool,
     late_starts: bool,
+    proofs: Vec<(Place, Proof)>,
+    is_proven_later: bool,
+    source: Option<Place>,
+    remembered: Option<Place>,
+    has_dropped: bool,
+    has_missed: bool,
 }
 
 impl Watcher {
     pub fn knowing(place: Option<Place>) -> Self {
-        Self { places: place.into_iter().collect(), ..Self::default() }
+        Self { remembered: place, places: place.into_iter().collect(), ..Self::default() }
     }
 
     pub fn allowing_late_starts(place: Option<Place>) -> Self {
         Self { late_starts: true, ..Self::knowing(place) }
+    }
+
+    pub fn proven_later(place: Place) -> Self {
+        Self { is_proven_later: true, ..Self::knowing(Some(place)) }
+    }
+
+    pub fn proofs(&self) -> &[(Place, Proof)] {
+        &self.proofs
+    }
+
+    fn proof(&self, place: Place) -> Option<&Proof> {
+        self.proofs.iter().find(|(known, _)| *known == place).map(|(_, proof)| proof)
+    }
+
+    fn is_believed(&self, place: Place) -> bool {
+        let proof = self.proof(place).copied().unwrap_or_default();
+        self.is_proven_later || (proof.is_enough_for(&place) && (!self.has_dropped || proof.is_right()))
+    }
+
+    pub fn is_cut_off(&self) -> bool {
+        let is_judged = |place| self.has_missed || self.proof(place).is_some_and(|proof| !proof.is_undecided());
+        let is_refused = |place: Place| place.is_cut_off() || (is_judged(place) && !self.is_believed(place));
+        self.place.map_or(self.has_missed, is_refused)
+    }
+
+    pub fn is_unproven(&self) -> bool {
+        self.place.map_or(self.has_dropped, |place| place.is_cut_off() || !self.is_believed(place))
+    }
+
+    fn is_worth_dropping(&self, place: Place) -> bool {
+        !self.is_proven_later && self.proof(place).is_some_and(Proof::is_wrong)
+    }
+
+    fn check(&mut self, place: Place, value: u32) {
+        let index = self.proofs.iter().position(|(known, _)| *known == place).unwrap_or_else(|| {
+            self.proofs.push((place, Proof::default()));
+            self.proofs.len() - 1
+        });
+        self.proofs[index].1.add(self.previous, value);
     }
 
     pub fn place(&self) -> Option<Place> {
@@ -71,6 +123,16 @@ impl Watcher {
         self.best_so_far
     }
 
+    pub fn forget_run(&mut self) {
+        self.best_so_far = None;
+        self.previous = None;
+        self.steady = 0;
+        self.jumped = false;
+        self.finish_frames = 0;
+        self.split = None;
+        self.split_seen = 0;
+    }
+
     pub fn timer_lost(&self) -> bool {
         self.place.is_none() || self.frame - self.last_clear > LOST_AFTER
     }
@@ -78,11 +140,13 @@ impl Watcher {
     fn look_for_timer(&mut self, picture: &[u8]) {
         let known = self.places.iter().find(|&&place| timer::read(picture, place, Row::Total).is_some());
         if let Some(&place) = known {
+            self.source = Some(place);
             self.place = Some(timer::on_total(picture, place));
         } else if self.frame >= self.next_search {
             self.next_search = self.frame + SEARCH_EVERY;
             if let Some(place) = timer::find(picture) {
                 self.places.push(place);
+                self.source = Some(place);
                 self.place = Some(place);
             }
         }
@@ -119,7 +183,8 @@ impl Watcher {
     }
 
     pub fn part_one(&self) -> Option<u32> {
-        self.split.filter(|_| self.split_seen >= STEADY)
+        let is_believed = self.place.is_some_and(|place| self.is_believed(place));
+        self.split.filter(|_| self.split_seen >= STEADY && is_believed)
     }
 
     fn watch_split(&mut self, picture: &[u8], place: Place, total: u32) {
@@ -133,14 +198,21 @@ impl Watcher {
 
     fn finished(&mut self, picture: &[u8], place: Place, total: u32) -> Option<u32> {
         let expected = self.part_one().and_then(|part_one| total.checked_sub(part_one)).filter(|&time| time >= SHORTEST_PART);
-        let part_two = timer::read_nearby(picture, place, Row::PartTwo)
-            .filter(|&time| time < total)
-            .or_else(|| expected.filter(|&time| timer::shows(picture, place, Row::PartTwo, time)))?;
+        let part_two = timer::read_nearby(picture, place, Row::PartTwo).filter(|&time| time < total);
+        if place.is_cut() && timer::split(picture, place, total)? != total - part_two? {
+            return None;
+        }
+        let part_two = part_two.or_else(|| expected.filter(|&time| timer::shows(picture, place, Row::PartTwo, time)))?;
         self.finish_frames += 1;
         (self.finish_frames == STEADY).then_some(part_two)
     }
 
     pub fn feed(&mut self, picture: &[u8]) -> Option<Ending> {
+        let ending = self.watch(picture);
+        ending.filter(|_| self.place.is_some_and(|place| self.is_believed(place)))
+    }
+
+    fn watch(&mut self, picture: &[u8]) -> Option<Ending> {
         self.frame += 1;
         if self.timer_lost() {
             self.look_for_timer(picture);
@@ -151,6 +223,17 @@ impl Watcher {
             return None;
         };
         self.last_clear = self.frame;
+        self.check(place, value);
+        if self.is_worth_dropping(place) {
+            let source = self.source.take();
+            self.has_dropped = true;
+            self.has_missed |= source != self.remembered;
+            self.proofs.retain(|&(known, _)| known != place);
+            self.places.retain(|&known| known != place && Some(known) != source);
+            self.place = None;
+            self.forget_run();
+            return None;
+        }
         if !self.is_steady(value) {
             return None;
         }

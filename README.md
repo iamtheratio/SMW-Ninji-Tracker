@@ -16,7 +16,7 @@ It works with a console and capture card, or with an emulator. You can use the a
 ### [Download Ninji Tracker](https://github.com/iamtheratio/SMW-Ninji-Tracker/releases/latest)
 
 1. Click the `.exe` file under Assets. Put it in its own folder and open it.
-2. Pick **English** or **Deutsch**, then set the season and level of the Ninji you're playing.
+2. Pick **English** or **Deutsch**, then set the season and level of the Ninji you're playing. Attempts under 2 seconds aren't counted. Change that under **Short Resets**.
 3. If the app asks for FFmpeg, press **Download FFmpeg** and unzip it. Then press **Browse** and pick `ffmpeg.exe`. FFmpeg is the free program that reads your video.
 4. Under **Game Video**, pick your capture card or emulator. If the game doesn't fill the picture, drag a box around it.
 5. Under **Compare Against**, pick **Latest PB** or a **Recording** of a full run.
@@ -71,14 +71,14 @@ See when each attempt ended, and on which screen.
 - **Eye:** see that attempt on the map. If the eye is gray, the tracker has no path saved for it.
 - **Trash can:** remove an attempt. The one at the top of the list removes every attempt your filters show. It asks first, and **Undo** works until you change levels or close the app.
 - **Add Missed:** add an attempt the tracker missed.
-- **Import:** add attempts from an MKV or MP4 recording. Attempts already in your list are skipped. Only import recordings of the level you're on, because their times count toward your PBs.
+- **Import:** add attempts from an MKV or MP4 recording. No map of the level yet? Import makes one from a finish in the recording. Attempts already in your list are not added twice, but a wrong time or a short path is corrected. Attempts you removed stay removed. Attempts from another level are left out. If the import is interrupted, pick the same recording again to continue.
 - **Export:** save your list as text, CSV or JSON.
 
 ### See one attempt on the map
 
-Press the eye next to an attempt. Your path is green, and the run you're comparing against is gray. Red marks your slowest spots. Press **Show** to jump to one.
+Press the eye next to an attempt. Your path is green, and the run you're comparing against is gray. Red marks your slowest spots. Press **Show** to jump to one. Died and kept going? A skull marks each death, and dotted lines show your retries.
 
-![One attempt drawn on the level, with its slow spots marked in red](docs/screenshots/review.png)
+![One attempt drawn on the level, with a skull for each death and its slow spot marked in red](docs/screenshots/review.png)
 
 ## Overlay
 
@@ -173,7 +173,7 @@ Yes. In **Settings**, pick another choice under **Personal Bests** or type your 
 Yes. On the **Compare** page, press **Regenerate Map**, then finish a run. You keep your attempts and the run you're racing.
 
 **It stopped counting. Why?**
-Check that your webcam or an alert isn't covering the Ninji clock. The tracker reads that clock.
+Check that your webcam or an alert isn't covering the Ninji clock. The tracker reads that clock. The whole game must be in the picture: if the right edge cuts off most of the last digit, the tracker refuses the recording, because its times could be wrong.
 
 Using an emulator? Don't minimize it. In Snes9x, turn off "Pause When Inactive" so it keeps running when you click another window.
 
@@ -181,14 +181,17 @@ Using an emulator? Don't minimize it. In Snes9x, turn off "Pause When Inactive" 
 Start the virtual camera in OBS and pick that.
 
 **Does my video or data go anywhere?**
-No. It stays on your PC. To back it up, copy the `overlay` folder next to the app.
+No. It stays on your PC. To back it up, copy the `data` folder next to the app.
+
+**How do I update without losing my attempts?**
+Close the app, then replace the old `.exe` with the new one in the same folder. Your attempts are in the `data` folder next to it, so an `.exe` in a new folder starts empty.
 
 ## Known limits
 
 - I've tested it on Season 8 Level 1 with a capture card and Snes9x. Another runner has used it with RetroArch. Other levels and emulators may have problems.
 - It can't tell a death from a reset, so it counts them together.
 
-Something not working? [Open an issue](https://github.com/iamtheratio/SMW-Ninji-Tracker/issues) and add a short clip if you can.
+Something not working? [Open an issue](https://github.com/iamtheratio/SMW-Ninji-Tracker/issues) and add a short clip if you can. Attach the log too: press **Open Log** at the bottom of **Settings**, then save a copy from Notepad. Your Windows user name is taken out of the folder paths, but the names of your recordings and the folder they are in stay in.
 
 ---
 

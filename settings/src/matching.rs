@@ -21,13 +21,33 @@ pub struct Known {
     pub part_one: Option<u32>,
     pub unix: i64,
     pub removed: bool,
+    pub is_here: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Match {
     New,
-    Known,
+    Known(i64),
+    Changed(i64),
+    Skipped,
     Untimed(i64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    SameTime(u32),
+    MissedFinish,
+    Untimed,
+}
+
+fn is_missed_finish(known: &Known, found: &Found) -> bool {
+    let same_time = known.time.zip(found.ended.finish()).is_some_and(|(ours, theirs)| ours.abs_diff(theirs) <= SAME_TIME);
+    known.outcome == Outcome::Failed && same_time
+}
+
+fn is_unchanged(known: &Known, found: &Found) -> bool {
+    let same_part_one = found.ended.part_one.is_none() || known.part_one == found.ended.part_one;
+    (known.outcome, known.time) == (found.ended.outcome, found.ended.time) && same_part_one
 }
 
 fn is_same(known: &Known, found: &Found, apart: u32) -> bool {
@@ -112,26 +132,47 @@ pub fn line_up(known: &[Known], found: &[Found], guesses: &[i64]) -> Vec<Option<
 pub fn matched(known: &[Known], found: &[Found], starts: &[Option<i64>]) -> Vec<Match> {
     let mut used = vec![false; known.len()];
     let mut matches = vec![Match::New; found.len()];
-    for apart in [Some(EXACT_TIME), Some(SAME_TIME), None] {
+    for way in [Way::SameTime(EXACT_TIME), Way::SameTime(SAME_TIME), Way::MissedFinish, Way::Untimed] {
         for (index, found) in found.iter().enumerate().filter(|&(index, _)| starts[index].is_some()) {
             if matches[index] != Match::New {
                 continue;
             }
             let at = moment(starts[index].unwrap_or_default(), found);
-            let latest = if apart.is_some() { SAME_MOMENT } else { ADDED_WITHIN };
+            let latest = if way == Way::Untimed { ADDED_WITHIN } else { SAME_MOMENT };
             let fits = |&place: &usize| {
                 let known = &known[place];
-                let is_untimed = known.time.is_none() && !known.removed && known.outcome == found.ended.outcome;
-                !used[place] && apart.map_or(is_untimed, |apart| is_same(known, found, apart))
+                let is_untimed = known.time.is_none() && !known.removed && known.is_here && known.outcome == found.ended.outcome;
+                let fits = match way {
+                    Way::SameTime(apart) => is_same(known, found, apart),
+                    Way::MissedFinish => is_missed_finish(known, found),
+                    Way::Untimed => is_untimed,
+                };
+                !used[place] && fits
             };
             let near = between(known, at - SAME_MOMENT, at + latest);
             if let Some(place) = near.filter(fits).min_by_key(|&place| known[place].unix.abs_diff(at)) {
                 used[place] = true;
-                matches[index] = if apart.is_some() { Match::Known } else { Match::Untimed(known[place].id) };
+                matches[index] = match &known[place] {
+                    known if way == Way::Untimed => Match::Untimed(known.id),
+                    known if known.removed || !known.is_here => Match::Skipped,
+                    known if is_unchanged(known, found) => Match::Known(known.id),
+                    known => Match::Changed(known.id),
+                };
             }
         }
     }
     matches
+}
+
+pub fn is_only_match(known: &[Known], found: &[Found], starts: &[Option<i64>], index: usize) -> bool {
+    let Some(start) = starts[index] else { return false };
+    let at = moment(start, &found[index]);
+    let is_near = |time: Option<u32>| time.zip(found[index].ended.time).is_some_and(|(a, b)| a.abs_diff(b) <= SAME_TIME);
+    let ours = known[between(known, at - SAME_MOMENT, at + SAME_MOMENT)].iter().filter(|known| is_near(known.time)).count();
+    let is_close = |(other, start): (&Found, &Option<i64>)| {
+        start.is_some_and(|start| moment(start, other).abs_diff(at) <= SAME_MOMENT.unsigned_abs()) && is_near(other.ended.time)
+    };
+    ours == 1 && found.iter().zip(starts).filter(|&pair| is_close(pair)).count() == 1
 }
 
 #[cfg(test)]
@@ -153,7 +194,7 @@ mod tests {
 
     fn known(found: &Found, start: i64) -> Known {
         let Ended { outcome, time, part_one, .. } = found.ended;
-        Known { id: 7, outcome, time, part_one, unix: moment(start, found) + 1, removed: false }
+        Known { id: 7, outcome, time, part_one, unix: moment(start, found) + 1, removed: false, is_here: true }
     }
 
     fn check(known: &[Known], found: &[Found], guesses: &[i64]) -> Vec<Match> {
@@ -169,7 +210,7 @@ mod tests {
         let found = [(20, 1184), (55, 742), (100, 2966), (130, 918), (170, 2960)].map(|(second, time)| found(second, time));
         let known: Vec<Known> = found[..4].iter().map(|found| known(found, START)).collect();
         let matches = check(&known, &found, &[START - 900_000]);
-        assert_eq!(matches, [Match::Known, Match::Known, Match::Known, Match::Known, Match::New]);
+        assert_eq!(matches, [Match::Known(7), Match::Known(7), Match::Known(7), Match::Known(7), Match::New]);
         assert_eq!(new(&check(&known[..3], &found, &[START - 900_000])), 5);
     }
 
@@ -194,19 +235,38 @@ mod tests {
         let clip = [found(110, 2966)];
         let known = [known(&clip[0], START - 120)];
         assert_eq!(check(&known, &clip, &[START]), [Match::New]);
-        assert_eq!(check(&known, &clip, &[START, START - 120]), [Match::Known]);
+        assert_eq!(check(&known, &clip, &[START, START - 120]), [Match::Known(7)]);
         let mut finish = clip;
         finish[0].ended.part_one = Some(1370);
         let same_finish = [Known { part_one: Some(1370), ..known[0] }];
-        assert_eq!(check(&same_finish, &finish, &[START]), [Match::Known]);
+        assert_eq!(check(&same_finish, &finish, &[START]), [Match::Known(7)]);
         assert_eq!(check(&same_finish, &finish, &[START + 90_000]), [Match::New]);
+    }
+
+    #[test]
+    fn a_wrong_time_is_corrected_only_when_no_other_attempt_fits() {
+        let finish = [found(40, 2968)];
+        let saved = Known { time: Some(2966), ..known(&finish[0], START) };
+        let only = |known: &[Known], found: &[Found]| is_only_match(known, found, &vec![Some(START); found.len()], 0);
+        assert_eq!(check(&[saved], &finish, &[START]), [Match::Changed(7)]);
+        assert!(only(&[saved], &finish));
+        let missed = Known { outcome: Outcome::Failed, ..saved };
+        assert_eq!(check(&[missed], &finish, &[START]), [Match::Changed(7)]);
+        assert_eq!(check(&[Known { removed: true, ..missed }], &finish, &[START]), [Match::Skipped]);
+        assert_eq!(check(&[Known { is_here: false, ..missed }], &finish, &[START]), [Match::Skipped]);
+        assert_eq!(
+            check(&[Known { time: finish[0].ended.time, part_one: Some(1370), ..saved }], &finish, &[START]),
+            [Match::Known(7)]
+        );
+        assert!(!only(&[saved, Known { id: 8, time: Some(2972), ..saved }], &finish));
+        assert!(!only(&[saved], &[finish[0], found(46, 2960)]));
     }
 
     #[test]
     fn each_known_attempt_is_matched_once() {
         let resets = [found(10, 306), found(15, 302)];
         let only = [known(&resets[1], START)];
-        assert_eq!(check(&only, &resets, &[START]), [Match::New, Match::Known]);
+        assert_eq!(check(&only, &resets, &[START]), [Match::New, Match::Known(7)]);
         assert_eq!(check(&only, &[found(80, 302)], &[START]), [Match::New]);
     }
 
@@ -214,7 +274,7 @@ mod tests {
     fn removed_attempts_stay_removed_and_missing_times_are_filled_in() {
         let finish = [found(40, 2986)];
         let saved = known(&finish[0], START);
-        assert_eq!(check(&[Known { removed: true, ..saved }], &finish, &[START]), [Match::Known]);
+        assert_eq!(check(&[Known { removed: true, ..saved }], &finish, &[START]), [Match::Skipped]);
         let untimed = Known { id: 12, time: None, unix: saved.unix + 20, ..saved };
         assert_eq!(check(&[untimed], &finish, &[START]), [Match::Untimed(12)]);
         assert_eq!(check(&[Known { removed: true, ..untimed }], &finish, &[START]), [Match::New]);

@@ -12,6 +12,7 @@ const MOST_NAMED: usize = 4;
 const MOST_MEASURED: usize = 12;
 const LONGEST_RECORDING: i64 = 24 * 60 * 60;
 const SLACK: i64 = 5;
+const CLOCKS_APART: i64 = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Moment {
@@ -19,13 +20,13 @@ pub struct Moment {
     pub minutes_behind_utc: i32,
 }
 
-struct Video {
+pub struct Video {
     path: PathBuf,
     named: Option<i64>,
     saved: i64,
 }
 
-fn days(year: i64, month: i64, day: i64) -> i64 {
+pub fn days(year: i64, month: i64, day: i64) -> i64 {
     let shifted = if month > 2 { year } else { year - 1 };
     let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
     shifted * 365 + shifted / 4 - shifted / 100 + shifted / 400 + day_of_year - 719_468
@@ -88,22 +89,34 @@ pub fn saved_at(video: &Path) -> Option<i64> {
     unix(fs::metadata(video).ok()?.modified())
 }
 
-pub fn recordings_of(ffmpeg: &Path, folder: &Path, moment: Moment) -> impl Iterator<Item = (PathBuf, u32)> {
+pub fn videos_in(folder: &Path) -> io::Result<Vec<Video>> {
+    fs::read_dir(folder)?;
     let mut videos = Vec::new();
     collect(folder, 0, &mut videos);
+    Ok(videos)
+}
+
+pub fn recordings_of(ffmpeg: &Path, videos: Vec<Video>, moment: Moment) -> impl Iterator<Item = (PathBuf, u32)> {
     let local = moment.unix - i64::from(moment.minutes_behind_utc) * 60;
     let since = |start: i64| u32::try_from(local - start).ok().filter(|&since| i64::from(since) < LONGEST_RECORDING);
     let mut named: Vec<(PathBuf, u32)> =
         videos.iter().filter_map(|video| Some((video.path.clone(), since(video.named?)?))).collect();
     named.sort_by_key(|&(_, since)| since);
-    named.truncate(MOST_NAMED);
     let mut later: Vec<Video> = videos.into_iter().filter(|video| video.saved + SLACK >= moment.unix).collect();
     later.sort_by_key(|video| video.saved);
     let measured = later.into_iter().take(MOST_MEASURED).filter_map(move |video| {
         let start = video.saved - length(ffmpeg, &video.path)?;
         Some((video.path, u32::try_from(moment.unix - start).ok()?))
     });
-    named.into_iter().chain(measured)
+    let covers = |&(ref video, since): &(PathBuf, u32)| {
+        length(ffmpeg, video).is_none_or(|length| i64::from(since) <= length + CLOCKS_APART)
+    };
+    let mut tried: Vec<(PathBuf, u32)> = Vec::new();
+    named.into_iter().filter(covers).take(MOST_NAMED).chain(measured).filter(move |(video, since)| {
+        let is_new = !tried.iter().any(|(before, at)| before == video && i64::from(at.abs_diff(*since)) <= SLACK);
+        tried.push((video.clone(), *since));
+        is_new
+    })
 }
 
 #[cfg(test)]

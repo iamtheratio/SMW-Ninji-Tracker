@@ -357,3 +357,61 @@ fn reads_the_bests_from_the_top_left_corner() {
     assert_eq!(feed(&shown(2942), 9), [[1352, 1590, 2942, 2972]]);
     assert_eq!(feed(&shown(2943), 9), Vec::<[u32; 4]>::new());
 }
+
+fn cut_run(columns: f32, read_as: impl Fn(u32) -> u32) -> (Vec<(Outcome, u32)>, Watcher) {
+    let place = Place { left: WIDTH as f32 - (248.0 + columns) * PLACE.wide, ..PLACE };
+    let mut frames: Vec<_> = (0..700).step_by(2).map(|time| picture(&[(8, read_as(time))], place)).collect();
+    frames.extend(vec![picture(&[(8, read_as(698)), (16, 300), (24, 398)], place); 20]);
+    let mut watcher = Watcher::default();
+    let endings = frames.iter().filter_map(|frame| watcher.feed(frame)).map(|ending| (ending.outcome, ending.time)).collect();
+    (endings, watcher)
+}
+
+#[test]
+fn a_cut_clock_is_right_or_refused() {
+    for columns in [8.0, 6.0, 5.4] {
+        assert_eq!(cut_run(columns, |time| time).0, [(Outcome::Finished, 698)], "{columns} columns");
+    }
+    for columns in [2.5, 1.5] {
+        let (endings, watcher) = cut_run(columns, |time| time);
+        assert_eq!(endings, [], "{columns} columns");
+        assert!(watcher.is_cut_off() && watcher.is_unproven());
+    }
+}
+
+#[test]
+fn a_clock_that_never_shows_an_eight_is_refused() {
+    let covered = |time: u32| if time % 10 == 8 { time - 2 } else { time };
+    let (endings, watcher) = cut_run(12.0, covered);
+    assert_eq!(endings, []);
+    assert!(watcher.is_cut_off());
+}
+
+#[test]
+fn a_clock_that_was_covered_counts_again_once_it_is_right() {
+    let covered = |time: u32| if time % 10 == 8 { time - 2 } else { time };
+    for remembered in [None, Some(PLACE)] {
+        let mut watcher = Watcher::knowing(remembered);
+        let mistaken = (0..3000).step_by(2).filter_map(|time| watcher.feed(&picture(&[(8, covered(time))], PLACE))).count();
+        assert_eq!(mistaken, 0);
+        for time in (0..2000).step_by(2) {
+            watcher.feed(&picture(&[(8, time)], PLACE));
+        }
+        let restart = (0..100).step_by(2).filter_map(|time| watcher.feed(&picture(&[(8, time)], PLACE)));
+        assert_eq!(restart.map(|ending| ending.time).collect::<Vec<_>>(), [1998]);
+        assert!(!watcher.is_cut_off() && !watcher.is_unproven());
+    }
+}
+
+#[test]
+fn a_wrong_saved_place_is_dropped_and_found_again() {
+    let place = Place { left: 100.0, top: 40.0, wide: 1.75, tall: 1.75 };
+    let mistaken = |time: u32| picture(&[(8, time / 10 * 10 + 6)], PLACE);
+    let mut watcher = Watcher::knowing(Some(PLACE));
+    for time in (0..3000).step_by(2) {
+        watcher.feed(&mistaken(time));
+    }
+    assert!((0..700).step_by(2).filter_map(|time| watcher.feed(&picture(&[(8, time)], place))).count() <= 1);
+    assert!(watcher.place().is_some_and(|found| (found.left - place.left).abs() < 3.0));
+    assert!(!watcher.is_unproven());
+}
